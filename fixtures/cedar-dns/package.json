@@ -1,0 +1,6 @@
+{
+  "name": "cedar-dns-dashboard",
+  "private": true,
+  "description": "Fictitious DNS registrar used as a Roughly This test fixture",
+  "dependencies": { "react": "^19.0.0", "react-router": "^7.0.0" }
+}
