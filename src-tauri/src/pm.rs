@@ -195,7 +195,8 @@ impl Pm<'_> {
         let (approved, proposed): (Vec<_>, Vec<_>) = s.priorities.into_iter().partition(|p| p.status == "approved");
         Ok(json!({
             "name": s.name, "founderDescription": s.description, "productToday": s.overview,
-            "approvedPriorities": approved, "undecidedProposals": proposed.iter().map(|p| &p.title).collect::<Vec<_>>()
+            "approvedPriorities": approved, "undecidedProposals": proposed.iter().map(|p| &p.title).collect::<Vec<_>>(),
+            "dismissedByFounder": s.dismissed
         }))
     }
 
@@ -269,7 +270,7 @@ impl Pm<'_> {
         let prompt = self.compose(
             &["personality", "strategy"],
             &[("product", self.strategy(product)?), ("product-records", json!(known))],
-            "Propose the priorities that are still missing.",
+            "Propose priorities. Your answer replaces everything in undecidedProposals, so repeat the ones still worth making.",
         )?;
         let answer: Answer = self.ask(prompt, schema, None, false, 5).await?;
         self.store.propose_priorities(product, &answer.priorities)
@@ -421,7 +422,7 @@ impl Pm<'_> {
             self.store.revise_frames(product, &target.id, anchor, &answer.frames, answer.prompt.as_deref(), message)?;
             changes.push(json!({"type": "frames", "keys": answer.frames.iter().map(|f| &f.key).collect::<Vec<_>>()}));
         }
-        let change = (!changes.is_empty()).then(|| Value::Array(changes));
+        let change = (!changes.is_empty()).then_some(Value::Array(changes));
         self.store.add_message(product, here, "pm", &answer.reply, change.as_ref())?;
         Ok(reassess)
     }

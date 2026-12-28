@@ -29,4 +29,4 @@ You may be given existing records. Return only records you are adding or changin
 
 Founder corrections are listed separately. Keep reporting your own observation in the record. Report a conflict only when the source now clearly contradicts a correction.
 
-In `changes`, write one short sentence per difference a customer or the founder would notice. In `gaps`, list what you could not determine.
+In `changes`, write one short sentence per difference from the previous reading that a customer or the founder would notice. A first reading has no changes. In `gaps`, list what you could not determine.

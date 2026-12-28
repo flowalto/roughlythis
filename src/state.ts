@@ -1,0 +1,114 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { create } from "zustand";
+import { invoke, invokeJob, type Target } from "./api";
+
+export type View = "strategy" | "product" | "ideas" | "roadmap" | "sources" | "settings";
+type Job = { step: string; error?: string };
+
+type Ui = {
+  product: string | null;
+  view: View;
+  /** Open record per view, so moving between menu entries keeps your place. */
+  open: Partial<Record<View, string | null>>;
+  target: Target | null;
+  chatOpen: boolean;
+  jobs: Record<string, Job>;
+  setProduct: (id: string | null) => void;
+  go: (view: View, open?: string | null) => void;
+  aim: (target: Target | null) => void;
+  toggleChat: () => void;
+  setJob: (key: string, job: Job | null) => void;
+};
+
+export const useUi = create<Ui>((set) => ({
+  product: null,
+  view: "product",
+  open: {},
+  target: null,
+  chatOpen: true,
+  jobs: {},
+  setProduct: (product) => set({ product, view: "product", open: {}, target: null }),
+  go: (view, open) => set((s) => ({ view, target: null, open: open === undefined ? s.open : { ...s.open, [view]: open } })),
+  aim: (target) => set({ target }),
+  toggleChat: () => set((s) => ({ chatOpen: !s.chatOpen })),
+  setJob: (key, job) =>
+    set((s) => {
+      const jobs = { ...s.jobs };
+      if (job) jobs[key] = job;
+      else delete jobs[key];
+      return { jobs };
+    }),
+}));
+
+/** Reads one of the product's collections. Every key starts with the product id. */
+export function useData<T>(product: string, command: string, args: Record<string, unknown> = {}) {
+  return useQuery({ queryKey: [product, command, args], queryFn: () => invoke<T>(command, { product, ...args }) });
+}
+
+/**
+ * Work that belongs to a product, not to the screen that started it: it keeps
+ * reporting after navigation, and its result refreshes only its own product.
+ */
+export function useJob(product: string, key: string) {
+  const start = useStartJob(product);
+  const job = useUi((s) => s.jobs[key]);
+  return {
+    running: isRunning(job),
+    step: job?.step ?? "",
+    error: job?.error,
+    dismiss: () => useUi.getState().setJob(key, null),
+    cancel: () => invoke("cancel_job", { job: key }),
+    run: <T,>(command: string, args: Record<string, unknown>) => start<T>(key, command, args),
+  };
+}
+
+const isRunning = (job: Job | undefined) => !!job && job.error === undefined;
+
+/** Starts a job by key, for work whose record may not be on screen yet. */
+export function useStartJob(product: string) {
+  const client = useQueryClient();
+  const { setJob } = useUi.getState();
+  return async <T,>(key: string, command: string, args: Record<string, unknown>): Promise<T | undefined> => {
+      if (isRunning(useUi.getState().jobs[key])) return undefined;
+      setJob(key, { step: "Starting" });
+      // Shows "investigating", the saved message and so on while the work runs.
+      const early = setTimeout(() => client.invalidateQueries({ queryKey: [product] }), 150);
+      try {
+        const result = await invokeJob<T>(command, key, { product, ...args }, (step) => {
+          if (useUi.getState().jobs[key]?.error === undefined) setJob(key, { step });
+        });
+        setJob(key, null);
+        return result;
+      } catch (e) {
+        setJob(key, String(e) === "Cancelled" ? null : { step: "", error: String(e) });
+        return undefined;
+      } finally {
+        clearTimeout(early);
+        await client.invalidateQueries({ queryKey: [product] });
+      }
+  };
+}
+
+/** A direct edit: no AI, immediate, refreshes the product's data. */
+export function useAction(product: string) {
+  const client = useQueryClient();
+  const { setJob } = useUi.getState();
+  const key = `action:${product}`;
+  const error = useUi((s) => s.jobs[key]?.error);
+  return {
+    error,
+    dismiss: () => setJob(key, null),
+    act: async <T,>(command: string, args: Record<string, unknown>): Promise<T | undefined> => {
+      try {
+        const result = await invoke<T>(command, { product, ...args });
+        setJob(key, null);
+        return result ?? (true as T);
+      } catch (e) {
+        setJob(key, { step: "", error: String(e) });
+        return undefined;
+      } finally {
+        await client.invalidateQueries({ queryKey: [product] });
+      }
+    },
+  };
+}

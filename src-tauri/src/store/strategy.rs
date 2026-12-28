@@ -35,6 +35,8 @@ pub struct Strategy {
     pub description: String,
     pub overview: String,
     pub priorities: Vec<Priority>,
+    /// Titles the founder turned down, so they are not suggested again.
+    pub dismissed: Vec<String>,
 }
 
 pub(crate) fn priorities(db: &Connection) -> Result<Vec<Priority>> {
@@ -76,7 +78,8 @@ impl Store {
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        Ok(Strategy { name, description, overview, priorities: priorities(&db)? })
+        let dismissed = rows(&db, "SELECT title FROM priorities WHERE status='dismissed' ORDER BY position", [], |r| r.get(0))?;
+        Ok(Strategy { name, description, overview, priorities: priorities(&db)?, dismissed })
     }
 
     /// Replaces undecided proposals. Approved priorities are the founder's and are

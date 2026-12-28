@@ -1,3 +1,104 @@
+import { useQuery } from "@tanstack/react-query";
+import { Compass, FolderGit2, Lightbulb, Map as MapIcon, MessageSquare, Package, Plus, Settings as Cog } from "lucide-react";
+import { useEffect, useState } from "react";
+import { invoke, type Product } from "./api";
+import { Chat } from "./features/Chat";
+import { Ideas } from "./features/Ideas";
+import { NewProduct } from "./features/NewProduct";
+import { ProductPages } from "./features/ProductPages";
+import { Roadmap } from "./features/Roadmap";
+import { Settings } from "./features/Settings";
+import { Sources } from "./features/Sources";
+import { StrategyPage } from "./features/StrategyPage";
+import { useAction, useUi, type View } from "./state";
+import { Contained, Notice } from "./ui";
+
+const MENU: { view: View; label: string; icon: typeof Compass }[] = [
+  { view: "strategy", label: "Strategy", icon: Compass },
+  { view: "product", label: "Product", icon: Package },
+  { view: "ideas", label: "Ideas", icon: Lightbulb },
+  { view: "roadmap", label: "Roadmap", icon: MapIcon },
+  { view: "sources", label: "Sources", icon: FolderGit2 },
+  { view: "settings", label: "Settings", icon: Cog },
+];
+
+const PAGES: Record<Exclude<View, "settings">, (props: { product: string }) => React.ReactNode> = {
+  strategy: StrategyPage,
+  product: ProductPages,
+  ideas: Ideas,
+  roadmap: Roadmap,
+  sources: Sources,
+};
+
 export function App() {
-  return <main className="p-8 text-lg">Roughly This</main>;
+  const products = useQuery({ queryKey: ["products"], queryFn: () => invoke<Product[]>("list_products") });
+  const { product, setProduct } = useUi();
+  const [adding, setAdding] = useState(false);
+  const list = products.data;
+
+  useEffect(() => {
+    if (!product && list?.length) {
+      const last = localStorage.getItem("last-product");
+      setProduct(list.find((p) => p.id === last)?.id ?? list[0].id);
+    }
+  }, [product, list, setProduct]);
+  useEffect(() => {
+    if (product) localStorage.setItem("last-product", product);
+  }, [product]);
+
+  if (products.error) return <div className="p-8"><Notice tone="brick">{String(products.error)}</Notice></div>;
+  if (!list) return null;
+  if (adding || !list.length) return <NewProduct onClose={list.length ? () => setAdding(false) : undefined} onCreated={() => setAdding(false)} />;
+  if (!product) return null;
+  // Keyed by product: nothing half-typed or half-open carries across a switch.
+  return <Workspace key={product} product={product} products={list} onAdd={() => setAdding(true)} />;
+}
+
+function Workspace({ product, products, onAdd }: { product: string; products: Product[]; onAdd: () => void }) {
+  const { view, go, setProduct, chatOpen, toggleChat } = useUi();
+  const action = useAction(product);
+  const Page = view === "settings" ? null : PAGES[view];
+  return (
+    <div className="flex h-full">
+      <aside className="flex w-52 shrink-0 flex-col border-r border-line bg-panel p-3">
+        <div className="mb-4 flex gap-1.5">
+          <select
+            aria-label="Product"
+            value={product}
+            onChange={(e) => setProduct(e.target.value)}
+            className="min-w-0 flex-1 rounded-md border border-line bg-white px-2 py-1.5 font-semibold"
+          >
+            {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          <button type="button" aria-label="New product" title="New product" onClick={onAdd} className="rounded-md border border-line bg-white px-2 hover:bg-paper">
+            <Plus size={15} />
+          </button>
+        </div>
+        <nav aria-label="Main" className="space-y-0.5">
+          {MENU.map(({ view: v, label, icon: Icon }) => (
+            <button
+              key={v}
+              type="button"
+              aria-current={view === v ? "page" : undefined}
+              onClick={() => go(v, view === v ? null : undefined)}
+              className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left ${view === v ? "bg-pine text-white" : "hover:bg-paper"}`}
+            >
+              <Icon size={16} /> {label}
+            </button>
+          ))}
+        </nav>
+      </aside>
+      <main className="min-w-0 flex-1 overflow-y-auto">
+        {action.error && <div className="px-8 pt-4"><Notice tone="brick" onDismiss={action.dismiss}>{action.error}</Notice></div>}
+        <Contained key={view}>{Page ? <Page product={product} /> : <Settings />}</Contained>
+      </main>
+      {chatOpen ? (
+        <Contained><Chat product={product} /></Contained>
+      ) : (
+        <button type="button" aria-label="Open conversation" title="Open conversation" onClick={toggleChat} className="shrink-0 border-l border-line bg-panel px-2 hover:bg-paper">
+          <MessageSquare size={16} />
+        </button>
+      )}
+    </div>
+  );
 }
