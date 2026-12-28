@@ -16,6 +16,14 @@ export function AdvancedSettings() {
           </li>
         ))}
       </ul>
+      <h2>Leaving Cedar</h2>
+      <ul>
+        {domains.map((d) => (
+          <li key={d.name}>
+            <Link to={`/domains/${d.name}/transfer`}>Transfer {d.name} away</Link>
+          </li>
+        ))}
+      </ul>
     </main>
   );
 }

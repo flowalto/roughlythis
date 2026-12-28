@@ -1,14 +1,15 @@
 //! The product manager's activities. Each one gathers the relevant records, asks
 //! the agent for one structured answer, checks it and hands it to the store.
 
-use crate::agent::{Agent, Job, Progress, conform};
+use crate::agent::{Agent, Job, Progress, conform, is_action};
 use crate::error::{Error, Result};
 use crate::frames::{self, Frame};
-use crate::store::{Investigation, Knowledge, Plan, PriorityDraft, ScanProposal, Source, Store, correctable_fields};
+use crate::store::{CALLS, Investigation,Knowledge, Plan, PriorityDraft, ScanProposal, Source, Store, correctable_fields};
 use crate::{prompts, scan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -35,8 +36,17 @@ pub struct Target {
     pub id: String,
     /// Breadcrumb shown to the founder, e.g. "Product / DNS records".
     pub label: String,
-    /// Selected wireframe, when the target is a roadmap item.
-    pub frame_key: Option<String>,
+    /// One part of the record the founder is pointing at.
+    pub focus: Option<Focus>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Focus {
+    /// "frame", "recommendation", "option" or "finding".
+    pub kind: String,
+    /// Frame key, recommendation id, option title or the finding itself: whatever
+    /// identifies that part inside the record sent alongside.
+    pub key: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -47,6 +57,8 @@ struct ChatAnswer {
     corrections: Vec<FieldChange>,
     #[serde(default)]
     problem: Option<String>,
+    #[serde(default)]
+    reassess: bool,
     #[serde(default)]
     frames: Vec<Frame>,
     #[serde(default)]
@@ -106,13 +118,20 @@ fn scan_schema() -> Value {
 
 fn investigation_schema() -> Value {
     object(json!({
-        "title": text(), "problem": text(), "existing": text(), "verdict": text(),
-        "evidence": list(object(json!({"claim": text(), "stance": {"enum": ["for", "against", "context"]}, "source": text()}))),
-        "options": list(object(json!({"title": text(), "description": text(), "gains": text(), "costs": text()}))),
+        "title": text(), "problem": text(), "affected": text(), "existing": text(), "verdict": text(),
+        "confidence": {"enum": ["high", "medium", "low"]}, "confidenceReason": text(),
+        "findings": list(object(json!({
+            "question": text(), "finding": text(), "basis": {"enum": ["source", "founder", "document", "web", "inference"]},
+            "stance": {"enum": ["for", "against", "context"]}, "source": text()
+        }))),
+        "assumptions": list(text()),
+        "options": list(object(json!({
+            "title": text(), "description": text(), "gains": text(), "costs": text(), "chosen": {"type": "boolean"}, "why": text()
+        }))),
         "questions": list(text()),
         "recommendations": list(object(json!({
-            "title": text(), "call": {"enum": ["pursue", "narrow", "test", "defer", "decline"]},
-            "summary": text(), "rationale": text(), "ux": text(),
+            "title": text(), "call": {"enum": CALLS},
+            "summary": text(), "rationale": text(), "ux": text(), "objection": text(), "displaces": text(),
             "priorityId": nullable(), "reconsider": text(), "recordIds": list(text())
         })))
     }))
@@ -267,25 +286,44 @@ impl Pm<'_> {
         let schema = object(json!({"priorities": list(object(json!({
             "title": text(), "beneficiary": text(), "test": text(), "tradeoff": text(), "rationale": text()
         })))}));
+        let (dir, sources) = self.stage_sources(product).await?;
         let prompt = self.compose(
             &["personality", "strategy"],
-            &[("product", self.strategy(product)?), ("product-records", json!(known))],
+            &[("product", self.strategy(product)?), ("product-records", json!(known)), ("sources", json!(sources))],
             "Propose priorities. Your answer replaces everything in undecidedProposals, so repeat the ones still worth making.",
         )?;
-        let answer: Answer = self.ask(prompt, schema, None, false, 5).await?;
+        let answer: Answer = self.ask(prompt, schema, Some(dir.path()), false, 10).await?;
         self.store.propose_priorities(product, &answer.priorities)
     }
 
-    pub async fn investigate(&self, product: &str, idea_id: &str) -> Result<()> {
+    /// `because` is what prompted another look, in the founder's words. It is kept
+    /// with the investigation.
+    pub async fn investigate(&self, product: &str, idea_id: &str, because: &str) -> Result<()> {
         let revision = self.store.begin_investigation(product, idea_id)?;
-        let result = self.investigation(product, idea_id, revision).await;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let watched = Pm {
+            store: self.store,
+            agent: self.agent,
+            cancel: self.cancel.clone(),
+            progress: {
+                let (seen, onward) = (seen.clone(), self.progress.clone());
+                Arc::new(move |step: String| {
+                    let mut seen = seen.lock().unwrap();
+                    if is_action(&step) && !seen.contains(&step) {
+                        seen.push(step.clone());
+                    }
+                    onward(step);
+                })
+            },
+        };
+        let result = watched.investigation(product, idea_id, revision, because, &seen).await;
         if let Err(e) = &result {
             self.store.fail_investigation(product, idea_id, &e.to_string())?;
         }
         result
     }
 
-    async fn investigation(&self, product: &str, idea_id: &str, revision: i64) -> Result<()> {
+    async fn investigation(&self, product: &str, idea_id: &str, revision: i64, because: &str, seen: &Mutex<Vec<String>>) -> Result<()> {
         let idea = self.store.idea(product, idea_id)?;
         let others: Vec<Value> = self
             .store
@@ -309,10 +347,11 @@ impl Pm<'_> {
                 ("other-ideas", json!(others)),
                 ("roadmap", json!(roadmap)),
             ],
-            "Investigate the idea and return your decision. Recommendations already accepted or rejected are settled: do not return them again.",
+            "Investigate the idea and return your decision. A recommendation is settled if its status is accepted or rejected, or if it has a founderCall: the founder has decided. Do not return it again or argue for reversing it, and make the rest of your answer consistent with it. If new facts count against a settled decision, record them as a finding.",
         )?;
         let found: Investigation = self.ask(prompt, investigation_schema(), Some(dir.path()), true, 15).await?;
-        self.store.finish_investigation(product, idea_id, revision, &found)
+        let activity = seen.lock().unwrap().clone();
+        self.store.finish_investigation(product, idea_id, revision, because, &activity, &found)
     }
 
     pub async fn plan(&self, product: &str, item_id: &str) -> Result<()> {
@@ -344,8 +383,8 @@ impl Pm<'_> {
     }
 
     /// Answers in the conversation and applies the edit it implies to the selected
-    /// record only. Returns true when an idea's problem changed and its solutions
-    /// should be reassessed.
+    /// record only. Returns true when what the founder said means an idea's
+    /// solutions should be reassessed.
     pub async fn chat(&self, product: &str, target: &Target, message: &str) -> Result<bool> {
         if message.trim().is_empty() {
             return Err(Error::user("Type a message first."));
@@ -359,7 +398,7 @@ impl Pm<'_> {
         let mut sections = vec![
             ("product", self.strategy(product)?),
             ("conversation", json!(history.iter().rev().take(20).rev().map(|m| json!({"from": m.role, "text": m.content})).collect::<Vec<_>>())),
-            ("selected", json!({"where": target.label, "frame": target.frame_key})),
+            ("selected", json!({"where": target.label, "focus": target.focus})),
         ];
         let mut properties = json!({"reply": {"type": "string", "description": "Markdown. Short. Say what you changed, if anything."}});
         let mut files = vec!["personality"];
@@ -372,8 +411,9 @@ impl Pm<'_> {
                 sections.push(("idea", json!(idea)));
                 sections.push(("product-records", json!(known)));
                 properties["problem"] = nullable();
+                properties["reassess"] = json!({"type": "boolean"});
                 files.push("ideas");
-                "Answer the founder. If they are correcting how the problem is understood, put the corrected problem statement in `problem` and say that the solutions will be reassessed. Otherwise leave it null."
+                "Answer the founder. `focus`, if present, is the exact part of the idea they are pointing at: answer about that part. Explain your reasoning from the recorded findings, say plainly what you did not check, and concede a point that is right. If they are correcting how the problem is understood, put the corrected problem statement in `problem`; otherwise leave it null. Set `reassess` to true only if they gave a fact or constraint that could change a recommendation, and say you will look again. A question alone is not a reason to reassess."
             }
             Some("rmp") => {
                 let item = self.store.roadmap_item(product, &target.id)?;
@@ -408,7 +448,7 @@ impl Pm<'_> {
         let answer: ChatAnswer = self.ask(prompt, object(properties), None, false, 5).await?;
 
         let mut changes = vec![];
-        let mut reassess = false;
+        let mut reassess = answer.reassess;
         for c in answer.corrections {
             let made = self.store.correct(product, &target.id, &c.field, &c.value, message)?;
             changes.push(json!({"type": "correction", "correctionId": made.id, "field": made.field, "value": made.value, "observed": made.observed}));

@@ -2,7 +2,7 @@
 //! land where the question was asked.
 
 use crate::agent::{ClaudeCli, Connection};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::pm::{Pm, ScanOutcome, Target};
 use crate::prompts::{self, Prompt};
 use crate::scan;
@@ -12,13 +12,19 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tauri::State;
 use tauri::ipc::Channel;
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 pub struct App {
     pub store: Arc<Store>,
     pub claude: ClaudeCli,
     pub jobs: Mutex<HashMap<String, CancellationToken>>,
+    /// Ideas can be dropped in by the dozen, and each investigation is a process of
+    /// its own. Only these queue: chat, scans and plans never wait behind them.
+    pub investigations: Semaphore,
 }
+
+pub const MAX_INVESTIGATIONS: usize = 3;
 
 type S<'a> = State<'a, App>;
 
@@ -35,7 +41,7 @@ impl App {
     fn start(&self, job: String, progress: Channel<String>) -> (Pm<'_>, Running<'_>) {
         let cancel = CancellationToken::new();
         self.jobs.lock().unwrap().insert(job.clone(), cancel.clone());
-        let progress = Box::new(move |step| {
+        let progress = Arc::new(move |step| {
             let _ = progress.send(step);
         });
         (Pm { store: &self.store, agent: &self.claude, progress, cancel }, Running(self, job))
@@ -129,9 +135,44 @@ pub fn add_idea(app: S, product: String, original: String) -> Result<String> {
 }
 
 #[tauri::command]
-pub async fn investigate_idea(app: S<'_>, product: String, id: String, job: String, progress: Channel<String>) -> Result<()> {
+pub async fn investigate_idea(
+    app: S<'_>,
+    product: String,
+    id: String,
+    because: Option<String>,
+    job: String,
+    progress: Channel<String>,
+) -> Result<()> {
     let (pm, _running) = app.start(job, progress);
-    pm.investigate(&product, &id).await
+    if app.investigations.available_permits() == 0 {
+        (pm.progress)("Waiting for other investigations to finish".into());
+    }
+    // Queued before the idea is marked as under way and before its time limit starts.
+    let _turn = tokio::select! {
+        turn = app.investigations.acquire() => turn.expect("the semaphore is never closed"),
+        _ = pm.cancel.cancelled() => return Err(Error::Cancelled),
+    };
+    pm.investigate(&product, &id, because.as_deref().unwrap_or_default()).await
+}
+
+#[tauri::command]
+pub fn list_investigations(app: S, product: String, idea: String) -> Result<Vec<PastInvestigation>> {
+    app.store.investigations(&product, &idea)
+}
+
+#[tauri::command]
+pub fn override_recommendation(app: S, product: String, id: String, call: Option<String>, reason: String) -> Result<()> {
+    app.store.override_recommendation(&product, &id, call.as_deref(), &reason)
+}
+
+#[tauri::command]
+pub fn reopen_recommendation(app: S, product: String, id: String) -> Result<()> {
+    app.store.reopen_recommendation(&product, &id)
+}
+
+#[tauri::command]
+pub fn choose_option(app: S, product: String, idea: String, title: String, reason: String) -> Result<String> {
+    app.store.choose_option(&product, &idea, &title, &reason)
 }
 
 #[tauri::command]

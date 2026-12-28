@@ -29,7 +29,8 @@ pub fn run() {
             let _ = std::fs::remove_dir_all(root.join("staging"));
             let preferences = store.clone();
             let claude = agent::ClaudeCli::new(root.join("workdir"), move || preferences.preference("claude_path").ok().flatten());
-            app.manage(commands::App { store, claude, jobs: Mutex::new(HashMap::new()) });
+            let investigations = tokio::sync::Semaphore::new(commands::MAX_INVESTIGATIONS);
+            app.manage(commands::App { store, claude, jobs: Mutex::new(HashMap::new()), investigations });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -50,6 +51,10 @@ pub fn run() {
             commands::list_ideas,
             commands::add_idea,
             commands::investigate_idea,
+            commands::list_investigations,
+            commands::override_recommendation,
+            commands::reopen_recommendation,
+            commands::choose_option,
             commands::set_idea_problem,
             commands::move_idea,
             commands::reject_recommendation,

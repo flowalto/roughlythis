@@ -59,7 +59,7 @@ function Detail({ product, item }: { product: string; item: RoadmapItem }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
   useEffect(
-    () => aim({ id: item.id, label: `Roadmap / ${item.title}${frame ? ` / ${frame.name}` : ""}`, frameKey: frame?.key ?? null }),
+    () => aim({ id: item.id, label: `Roadmap / ${item.title}${frame ? ` / ${frame.name}` : ""}`, focus: frame ? { kind: "frame", key: frame.key } : null }),
     [aim, item.id, item.title, frame?.key, frame?.name],
   );
 

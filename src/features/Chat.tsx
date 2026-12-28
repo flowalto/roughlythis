@@ -5,8 +5,10 @@ import { useAction, useData, useJob, useUi } from "../state";
 import { Area, Button, JobStatus, Prose } from "../ui";
 
 export function Chat({ product }: { product: string }) {
-  const { target: selected, toggleChat } = useUi();
-  const target: Target = selected ?? { id: product, label: "Whole product", frameKey: null };
+  const { target: selected, toggleChat, aim } = useUi();
+  const target: Target = selected ?? { id: product, label: "Whole product", focus: null };
+  // Frames are chosen in the flow itself; other parts are picked with "Ask".
+  const part = target.focus && target.focus.kind !== "frame" ? target.label.split(" / ").at(-1) : null;
   return (
     <aside aria-label="PM conversation" className="flex w-90 shrink-0 flex-col border-l border-line bg-panel">
       <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
@@ -16,6 +18,12 @@ export function Chat({ product }: { product: string }) {
         </div>
         <button type="button" aria-label="Hide conversation" title="Hide conversation" onClick={toggleChat} className="rounded p-1 hover:bg-paper"><PanelRightClose size={16} /></button>
       </header>
+      {part && (
+        <div className="flex items-start gap-2 border-b border-line bg-pine-soft px-4 py-2 text-[13px] text-pine">
+          <p className="line-clamp-2 min-w-0 flex-1">Asking about the {target.focus!.kind}: {part}</p>
+          <button type="button" className="font-medium underline" onClick={() => aim({ ...target, focus: null, label: target.label.split(" / ").slice(0, -1).join(" / ") })}>Clear</button>
+        </div>
+      )}
       {/* Keyed by record: each one has its own conversation, draft and reply. */}
       <Conversation key={target.id} product={product} target={target} />
     </aside>
@@ -28,6 +36,11 @@ function Conversation({ product, target }: { product: string; target: Target }) 
   const reassess = useJob(product, `idea:${target.id}`);
   const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLFormElement>(null);
+  const asked = useUi((s) => s.asked);
+  useEffect(() => {
+    if (asked) box.current?.querySelector("textarea")?.focus();
+  }, [asked]);
   useEffect(() => {
     // Not returned: newer WebViews give back a promise, which React would take for a cleanup.
     void end.current?.scrollIntoView({ block: "end" });
@@ -38,8 +51,8 @@ function Conversation({ product, target }: { product: string; target: Target }) 
     if (!message || job.running) return;
     setText("");
     // The target is captured here, so a reply belongs to this record wherever you go next.
-    const changedProblem = await job.run<boolean>("send_message", { target, message });
-    if (changedProblem) await reassess.run("investigate_idea", { id: target.id });
+    const lookAgain = await job.run<boolean>("send_message", { target, message });
+    if (lookAgain) await reassess.run("investigate_idea", { id: target.id, because: message });
   }
 
   return (
@@ -56,6 +69,7 @@ function Conversation({ product, target }: { product: string; target: Target }) 
         <div ref={end} />
       </div>
       <form
+        ref={box}
         className="border-t border-line p-3"
         onSubmit={(e) => {
           e.preventDefault();

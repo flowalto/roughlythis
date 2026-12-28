@@ -17,7 +17,7 @@ export function ProductPages({ product }: { product: string }) {
   function select(id: string, name: string) {
     go("product", id);
     setTab(tabOf(id) ?? tab);
-    aim({ id, label: `Product / ${name}`, frameKey: null });
+    aim({ id, label: `Product / ${name}`, focus: null });
   }
 
   return (

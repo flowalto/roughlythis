@@ -15,6 +15,7 @@ export function DomainList() {
           </li>
         ))}
       </ul>
+      <Link to="/transfer">Transfer a domain to Cedar</Link>
     </main>
   );
 }

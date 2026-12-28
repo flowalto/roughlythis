@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const APP_MIGRATIONS: &[&str] = &[include_str!("app.sql")];
-const PRODUCT_MIGRATIONS: &[&str] = &[include_str!("product.sql")];
+const PRODUCT_MIGRATIONS: &[&str] = &[include_str!("product.sql"), include_str!("product_002.sql")];
 
 pub struct Store {
     root: PathBuf,

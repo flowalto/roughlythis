@@ -3,13 +3,13 @@
 
 use roughly_this_lib::agent::{Agent, Job, Pending, Progress};
 use roughly_this_lib::error::Error;
-use roughly_this_lib::pm::{Pm, ScanOutcome, Target};
+use roughly_this_lib::pm::{Focus, Pm,ScanOutcome, Target};
 use roughly_this_lib::store::{PriorityDraft, Store};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
 type Script = Box<dyn FnOnce(&Job) -> Value + Send>;
@@ -75,7 +75,7 @@ impl Bench {
         Bench { store: Store::new(&data).unwrap(), _dir: dir, data, repo, agent: Scripted::default() }
     }
     fn pm(&self) -> Pm<'_> {
-        Pm { store: &self.store, agent: &self.agent, progress: Box::new(|_| {}), cancel: CancellationToken::new() }
+        Pm { store: &self.store, agent: &self.agent, progress: Arc::new(|_| {}), cancel: CancellationToken::new() }
     }
     fn reopen(&mut self) {
         self.store = Store::new(&self.data).unwrap();
@@ -126,7 +126,18 @@ fn frame(key: &str, label: &str, target: Value) -> Value {
 }
 
 fn target(id: &str, frame_key: Option<&str>) -> Target {
-    Target { id: id.into(), label: "Selected".into(), frame_key: frame_key.map(Into::into) }
+    let focus = frame_key.map(|key| Focus { kind: "frame".into(), key: key.into() });
+    Target { id: id.into(), label: "Selected".into(), focus }
+}
+
+fn recommend(title: &str, call: &str, priority: Value, records: Value) -> Value {
+    json!({"title": title, "call": call, "summary": "s", "rationale": "r", "ux": "u", "objection": "o", "displaces": "d",
+           "priorityId": priority, "reconsider": "c", "recordIds": records})
+}
+
+fn investigated(problem: &str, options: Value, recommendations: Value) -> Value {
+    json!({"title": "t", "problem": problem, "affected": "a", "existing": "e", "verdict": "v", "confidence": "medium", "confidenceReason": "c",
+           "findings": [], "assumptions": [], "options": options, "questions": [], "recommendations": recommendations})
 }
 
 fn priority() -> PriorityDraft {
@@ -150,7 +161,10 @@ async fn cedar_dns_flow() {
     assert!(matches!(b.pm().scan(&product, &source).await.unwrap(), ScanOutcome::Updated { .. }));
 
     // 2. Strategy: proposed by the PM, approved only by the founder.
-    b.agent.then(|_| json!({"priorities": [{"title": "Make routine DNS changes easy to find", "beneficiary": "Owners", "test": "t", "tradeoff": "x", "rationale": "r"}]}));
+    b.agent.then(|job| {
+        assert!(job.read_dir.as_ref().unwrap().join("source-1/docs").exists(), "documents reach the strategy");
+        json!({"priorities": [{"title": "Make routine DNS changes easy to find", "beneficiary": "Owners", "test": "t", "tradeoff": "x", "rationale": "r"}]})
+    });
     b.pm().propose_strategy(&product).await.unwrap();
     let proposed = b.store.strategy(&product).unwrap().priorities.remove(0);
     assert_eq!(proposed.status, "proposed");
@@ -171,11 +185,10 @@ async fn cedar_dns_flow() {
     b.agent.then(move |job| {
         assert!(job.prompt.contains("Owners who know what an MX record is"), "corrections reach the investigation");
         assert!(job.read_dir.as_ref().unwrap().join("source-1/src/App.tsx").exists());
-        let rec = |title: &str| json!({"title": title, "call": "pursue", "summary": "s", "rationale": "r", "ux": "u", "priorityId": approved, "reconsider": "c", "recordIds": [cited]});
-        json!({"title": "MX editor is hard to find", "problem": "The editor exists but is buried", "existing": "MX is supported", "verdict": "Improve the path",
-               "evidence": [], "options": [], "questions": [], "recommendations": [rec("Link the editor from domain details"), rec("Rename Zone files")]})
+        let rec = |title: &str| recommend(title, "pursue", json!(approved), json!([cited]));
+        investigated("The editor exists but is buried", json!([]), json!([rec("Link the editor from domain details"), rec("Rename Zone files")]))
     });
-    b.pm().investigate(&product, &idea).await.unwrap();
+    b.pm().investigate(&product, &idea, "").await.unwrap();
     let found = b.store.idea(&product, &idea).unwrap();
     assert_eq!((found.original.as_str(), found.status.as_str(), found.recommendations.len()), (words, "recommended", 2));
 
@@ -308,7 +321,7 @@ async fn late_answers_cannot_overwrite_newer_decisions() {
     let product = b.store.create_product("Cedar DNS", "").unwrap().id;
     let other = b.store.create_product("Other", "").unwrap().id;
     let idea = b.store.add_idea(&product, "Something is slow", "founder").unwrap();
-    let answer = || json!({"title": "t", "problem": "theirs", "existing": "", "verdict": "v", "evidence": [], "options": [], "questions": [], "recommendations": []});
+    let answer = || investigated("theirs", json!([]), json!([]));
 
     // The founder rewords the problem while the agent is working.
     let (data, p, i) = (b.data.clone(), product.clone(), idea.clone());
@@ -319,7 +332,7 @@ async fn late_answers_cannot_overwrite_newer_decisions() {
         db.execute("UPDATE ideas SET problem='mine', revision=revision+1 WHERE id=?1", [&i]).unwrap();
         answer()
     });
-    assert!(b.pm().investigate(&product, &idea).await.is_err());
+    assert!(b.pm().investigate(&product, &idea, "").await.is_err());
     assert_eq!(b.store.idea(&product, &idea).unwrap().problem, "mine");
 
     // A card dragged during the investigation stays where it was put.
@@ -329,8 +342,32 @@ async fn late_answers_cannot_overwrite_newer_decisions() {
         db.execute("UPDATE ideas SET status='parked' WHERE id=?1", [&i]).unwrap();
         answer()
     });
-    b.pm().investigate(&product, &idea).await.unwrap();
+    b.pm().investigate(&product, &idea, "").await.unwrap();
     assert_eq!(b.store.idea(&product, &idea).unwrap().status, "parked");
+
+    // The founder overrules one call and picks an option the PM passed over. A second
+    // investigation replaces only what is undecided and cannot restate the rest.
+    let option = json!([{"title": "Do it by hand", "description": "d", "gains": "g", "costs": "c", "chosen": false, "why": "w"}]);
+    let recs = || json!([recommend("Measure first", "defer", Value::Null, json!([])), recommend("Undecided", "pursue", Value::Null, json!([]))]);
+    b.agent.then(move |_| investigated("theirs", option, recs()));
+    b.pm().investigate(&product, &idea, "").await.unwrap();
+    let first = b.store.idea(&product, &idea).unwrap().recommendations;
+    b.store.override_recommendation(&product, &first[0].id, Some("pursue"), "Customers are leaving").unwrap();
+    let chosen = b.store.choose_option(&product, &idea, "Do it by hand", "").unwrap();
+    b.agent.then(|job| {
+        assert!(job.prompt.contains("Customers are leaving"), "the PM is told what was decided and why");
+        investigated("theirs", json!([]), json!([recommend("measure FIRST", "decline", Value::Null, json!([])), recommend("New", "test", Value::Null, json!([]))]))
+    });
+    b.pm().investigate(&product, &idea, "Look again").await.unwrap();
+    let after = b.store.idea(&product, &idea).unwrap().recommendations;
+    let mut titles: Vec<_> = after.iter().map(|r| r.title.as_str()).collect();
+    titles.sort();
+    assert_eq!(titles, ["Do it by hand", "Measure first", "New"]);
+    let kept = after.iter().find(|r| r.id == first[0].id).unwrap();
+    assert_eq!((kept.call.as_str(), kept.founder_call.as_deref(), kept.founder_reason.as_str()), ("defer", Some("pursue"), "Customers are leaving"));
+    assert!(after.iter().any(|r| r.id == chosen && r.origin == "founder"));
+    let past = b.store.investigations(&product, &idea).unwrap();
+    assert_eq!((past.len(), past[0].prompted_by.as_str()), (3, "Look again"), "earlier thinking is kept");
 
     // Products never see each other's records, and undo restores the earlier wording.
     assert!(b.store.ideas(&other).unwrap().is_empty());

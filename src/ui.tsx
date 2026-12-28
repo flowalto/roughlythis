@@ -54,9 +54,9 @@ export function Section({ title, children, aside }: { title: string; children: R
   );
 }
 
-export function Page({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
+export function Page({ title, actions, wide, children }: { title: string; actions?: ReactNode; wide?: boolean; children: ReactNode }) {
   return (
-    <div className="mx-auto max-w-5xl px-8 py-6">
+    <div className={`mx-auto px-8 py-6 ${wide ? "max-w-7xl" : "max-w-5xl"}`}>
       <header className="mb-5 flex min-h-9 items-center justify-between gap-4">
         <h1 className="text-xl font-semibold">{title}</h1>
         <div className="flex shrink-0 items-center gap-2">{actions}</div>

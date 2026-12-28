@@ -16,20 +16,25 @@ type Ui = {
   setProduct: (id: string | null) => void;
   go: (view: View, open?: string | null) => void;
   aim: (target: Target | null) => void;
+  /** Aims the conversation and puts the cursor in it. */
+  ask: (target: Target) => void;
+  asked: number;
   toggleChat: () => void;
   setJob: (key: string, job: Job | null) => void;
 };
 
 export const useUi = create<Ui>((set) => ({
   product: null,
-  view: "product",
+  view: "ideas",
   open: {},
   target: null,
   chatOpen: true,
   jobs: {},
-  setProduct: (product) => set({ product, view: "product", open: {}, target: null }),
+  setProduct: (product) => set({ product, view: "ideas", open: {}, target: null }),
   go: (view, open) => set((s) => ({ view, target: null, open: open === undefined ? s.open : { ...s.open, [view]: open } })),
   aim: (target) => set({ target }),
+  asked: 0,
+  ask: (target) => set((s) => ({ target, chatOpen: true, asked: s.asked + 1 })),
   toggleChat: () => set((s) => ({ chatOpen: !s.chatOpen })),
   setJob: (key, job) =>
     set((s) => {

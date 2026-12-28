@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Compass, FolderGit2, Lightbulb, Map as MapIcon, MessageSquare, Package, Plus, Settings as Cog } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke, type Product } from "./api";
 import { Chat } from "./features/Chat";
 import { Ideas } from "./features/Ideas";
@@ -14,10 +14,10 @@ import { useAction, useUi, type View } from "./state";
 import { Contained, Notice } from "./ui";
 
 const MENU: { view: View; label: string; icon: typeof Compass }[] = [
-  { view: "strategy", label: "Strategy", icon: Compass },
-  { view: "product", label: "Product", icon: Package },
   { view: "ideas", label: "Ideas", icon: Lightbulb },
   { view: "roadmap", label: "Roadmap", icon: MapIcon },
+  { view: "product", label: "Product", icon: Package },
+  { view: "strategy", label: "Strategy", icon: Compass },
   { view: "sources", label: "Sources", icon: FolderGit2 },
   { view: "settings", label: "Settings", icon: Cog },
 ];
@@ -58,6 +58,12 @@ function Workspace({ product, products, onAdd }: { product: string; products: Pr
   const { view, go, setProduct, chatOpen, toggleChat } = useUi();
   const action = useAction(product);
   const Page = view === "settings" ? null : PAGES[view];
+  const record = useUi((s) => s.open[s.view]);
+  const main = useRef<HTMLElement>(null);
+  // Every record opens at its top, not at the list's scroll position.
+  useEffect(() => {
+    if (main.current) main.current.scrollTop = 0;
+  }, [view, record]);
   return (
     <div className="flex h-full">
       <aside className="flex w-52 shrink-0 flex-col border-r border-line bg-panel p-3">
@@ -88,7 +94,7 @@ function Workspace({ product, products, onAdd }: { product: string; products: Pr
           ))}
         </nav>
       </aside>
-      <main className="min-w-0 flex-1 overflow-y-auto">
+      <main ref={main} className="min-w-0 flex-1 overflow-y-auto">
         {action.error && <div className="px-8 pt-4"><Notice tone="brick" onDismiss={action.dismiss}>{action.error}</Notice></div>}
         <Contained key={view}>{Page ? <Page product={product} /> : <Settings />}</Contained>
       </main>

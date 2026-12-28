@@ -9,6 +9,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio_util::sync::CancellationToken;
@@ -23,7 +24,7 @@ pub struct Job {
 }
 
 /// Short, human progress such as "Reading src/Records.tsx".
-pub type Progress = Box<dyn Fn(String) + Send + Sync>;
+pub type Progress = Arc<dyn Fn(String) + Send + Sync>;
 pub type Pending<'a> = Pin<Box<dyn Future<Output = Result<Value>> + Send + 'a>>;
 
 pub trait Agent: Send + Sync {
@@ -175,8 +176,8 @@ impl ClaudeCli {
                     let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
                     if event["type"] == "result" {
                         result = Some(event);
-                    } else if let Some(step) = describe(&event) {
-                        progress(step);
+                    } else {
+                        describe(&event, job.read_dir.as_deref()).into_iter().for_each(|step| progress(step));
                     }
                 }
                 Ok::<_, std::io::Error>(result)
@@ -202,23 +203,33 @@ impl ClaudeCli {
     }
 }
 
-/// Tool use, in words a founder would recognise.
-fn describe(event: &Value) -> Option<String> {
-    if event["type"] != "assistant" {
-        return None;
-    }
-    event["message"]["content"].as_array()?.iter().rev().find_map(|block| {
-        let input = &block["input"];
-        let text = |key: &str| input[key].as_str().map(|s| s.replace('\\', "/"));
+/// Progress that is not an action worth recording.
+const WRITING_UP: &str = "Writing up the result";
+
+pub fn is_action(step: &str) -> bool {
+    step != WRITING_UP
+}
+
+/// Tool use, in words a founder would recognise. File paths are shown relative to
+/// the staged copy, whose own location means nothing to anyone.
+fn describe(event: &Value, root: Option<&Path>) -> Vec<String> {
+    let blocks = event["message"]["content"].as_array().filter(|_| event["type"] == "assistant");
+    let root = root.map(|r| format!("{}/", r.to_string_lossy().replace('\\', "/").trim_start_matches("//?/")));
+    blocks.into_iter().flatten().filter_map(|block| {
+        let text = |key: &str| block["input"][key].as_str();
         match block["name"].as_str()? {
-            "Read" => Some(format!("Reading {}", text("file_path")?.rsplit('/').next()?)),
+            "Read" => {
+                let path = text("file_path")?.replace('\\', "/");
+                let short = root.as_deref().and_then(|r| path.strip_prefix(r)).unwrap_or(&path);
+                Some(format!("Reading {short}"))
+            }
             "Glob" | "Grep" => Some(format!("Looking for {}", text("pattern")?)),
             "WebSearch" => Some(format!("Searching the web: {}", text("query")?)),
             "WebFetch" => Some(format!("Reading {}", text("url")?)),
-            "StructuredOutput" => Some("Writing up the result".into()),
+            "StructuredOutput" => Some(WRITING_UP.into()),
             _ => None,
         }
-    })
+    }).collect()
 }
 
 fn interpret(result: Option<Value>, stderr: &str) -> Result<Value> {

@@ -12,4 +12,6 @@ For each one give:
 - tradeoff: what the product gives up or puts second because of it
 - rationale: what in the description or the product points to it, and how sure you are
 
-Base them on the founder's description and on what the product already does. Do not repeat or reword a priority that is already approved, and do not bring back one that was dismissed. If the evidence is thin, say so in the rationale. These are proposals. Only the founder approves them.
+Base them on the founder's description, what the product already does and any evidence in the connected folders. Before proposing, look there for documents about customers, support requests, pricing and usage, and read them. Where a priority rests on a figure or a complaint you found, give it in the rationale and name the document. Old plans show what was considered, not what is wanted now.
+
+Do not repeat or reword a priority that is already approved, and do not bring back one that was dismissed. If the evidence is thin, say so in the rationale. These are proposals. Only the founder approves them.

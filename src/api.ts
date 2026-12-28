@@ -26,16 +26,26 @@ export type Scan = {
 export type Source = { id: string; kind: "git" | "folder"; path: string; purpose: string; lastScan: Scan | null; baselineAt: string | null };
 export type Survey = { manifest: Record<string, string>; commit: string | null; branch: string | null; dirty: boolean; gaps: string[] };
 export type ScanOutcome = { outcome: "unchanged" } | { outcome: "updated"; changes: string[]; affected: number };
+export type Call = "pursue" | "narrow" | "test" | "defer" | "decline";
 export type Recommendation = {
-  id: string; title: string; call: "pursue" | "narrow" | "test" | "defer" | "decline"; summary: string; rationale: string; ux: string;
+  id: string; origin: "pm" | "founder"; title: string; call: Call; founderCall: Call | null; founderReason: string;
+  summary: string; rationale: string; ux: string; objection: string; displaces: string;
   priorityId: string | null; reconsider: string; status: "open" | "accepted" | "rejected"; needsReview: string | null; recordIds: string[]; roadmapId: string | null;
 };
 export type IdeaStatus = "inbox" | "investigating" | "recommended" | "parked" | "rejected";
-export type Idea = {
-  id: string; original: string; origin: "founder" | "pm"; title: string; problem: string; existing: string; verdict: string;
-  evidence: { claim: string; stance: string; source: string }[];
-  options: { title: string; description: string; gains: string; costs: string }[];
-  questions: string[]; status: IdeaStatus; needsReview: string | null; error: string | null; revision: number; recommendations: Recommendation[];
+export type Finding = { question: string; finding: string; basis: "source" | "founder" | "document" | "web" | "inference" | "unstated"; stance: "for" | "against" | "context"; source: string };
+export type IdeaOption = { title: string; description: string; gains: string; costs: string; chosen?: boolean | null; why?: string };
+/** What an investigation concluded. Kept whole in the history. */
+export type Conclusion = {
+  title: string; problem: string; affected: string; existing: string; verdict: string; confidence: "high" | "medium" | "low" | ""; confidenceReason: string;
+  findings: Finding[]; assumptions: string[]; options: IdeaOption[]; questions: string[];
+};
+export type Idea = Conclusion & {
+  id: string; original: string; origin: "founder" | "pm"; status: IdeaStatus; needsReview: string | null; error: string | null; revision: number;
+  createdAt: string; investigatedAt: string | null; recommendations: Recommendation[];
+};
+export type PastInvestigation = {
+  id: string; promptedBy: string; activity: string[]; result: Conclusion & { recommendations: { title: string; call: Call }[] }; finishedAt: string;
 };
 export type FrameElement =
   | { kind: "heading" | "text"; text: string }
@@ -58,7 +68,9 @@ export type Change =
   | { type: "problem"; before: string; value: string }
   | { type: "frames"; keys: string[] };
 export type Message = { id: string; targetId: string; targetLabel: string; role: "user" | "pm"; content: string; change: Change[] | null; createdAt: string };
-export type Target = { id: string; label: string; frameKey: string | null };
+/** `focus` is the one part of the record being asked about. */
+export type Focus = { kind: "frame" | "recommendation" | "option" | "finding"; key: string };
+export type Target = { id: string; label: string; focus: Focus | null };
 export type Connection = { path: string | null; version: string | null; loggedIn: boolean; method: string | null; plan: string | null; notice: string | null };
 export type Prompt = { name: string; text: string; overridden: boolean };
 
