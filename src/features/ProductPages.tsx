@@ -37,7 +37,7 @@ export function ProductPages({ product }: { product: string }) {
                 type="button"
                 aria-selected={tab === t}
                 onClick={() => setTab(t)}
-                className={`-mb-px border-b-2 px-3 py-2 ${tab === t ? "border-pine font-semibold" : "border-transparent text-muted hover:text-ink"}`}
+                className={`-mb-px border-b-2 px-3 py-2 ${tab === t ? "border-brand font-semibold" : "border-transparent text-muted hover:text-ink"}`}
               >
                 {t}
               </button>
@@ -92,7 +92,7 @@ function Tree({ items, selected, onSelect, parent = null }: { items: { id: strin
             type="button"
             aria-current={selected === item.id ? "true" : undefined}
             onClick={() => onSelect(item.id, item.name)}
-            className={`w-full rounded px-2 py-1 text-left ${selected === item.id ? "bg-pine-soft font-medium text-pine" : "hover:bg-panel"}`}
+            className={`w-full rounded px-2 py-1 text-left ${selected === item.id ? "bg-brand-soft font-medium text-link" : "hover:bg-panel"}`}
           >
             {item.name}
           </button>
@@ -136,12 +136,12 @@ function Correctable({ product, record, field, label, value, corrections }: { pr
       {draft === null ? (
         <div>
           <span>{value || "Unknown"}</span>{" "}
-          <button type="button" className="text-[13px] text-pine underline" onClick={() => setDraft(value)}>Correct</button>
+          <button type="button" className="text-[13px] text-link underline" onClick={() => setDraft(value)}>Correct</button>
           {correction && (
             <div className="mt-1.5 space-y-1.5">
               <p className="text-[13px] text-muted">
-                <Badge tone="pine">Your correction</Badge> The scan said: {correction.observed || "nothing"}{" "}
-                <button type="button" className="text-pine underline" onClick={() => act("undo_correction", { id: correction.id })}>Undo</button>
+                <Badge tone="brand">Your correction</Badge> The scan said: {correction.observed || "nothing"}{" "}
+                <button type="button" className="text-link underline" onClick={() => act("undo_correction", { id: correction.id })}>Undo</button>
               </p>
               {correction.conflict && <Notice>{correction.conflict}</Notice>}
             </div>
@@ -183,7 +183,7 @@ function Links({ title, items, onSelect }: { title: string; items: { id: string;
   return (
     <Section title={title}>
       <div className="flex flex-wrap gap-1.5">
-        {items.map((i) => <button key={i.id} type="button" onClick={() => onSelect(i.id, i.name)} className="rounded-md bg-panel px-2 py-1 text-pine underline">{i.name}</button>)}
+        {items.map((i) => <button key={i.id} type="button" onClick={() => onSelect(i.id, i.name)} className="rounded-md bg-panel px-2 py-1 text-link underline">{i.name}</button>)}
       </div>
     </Section>
   );
@@ -222,7 +222,7 @@ function ScreenDetail({ product, known, screen: s, onSelect }: Detail<"screen", 
               {s.elements.map((e, i) => (
                 <tr key={i} className="border-t border-line align-top">
                   <td className="w-24 py-1.5 pr-3 text-muted">{e.kind}</td>
-                  <td className="py-1.5 pr-3 font-medium">{e.label} {e.required && <Badge tone="amber">Required</Badge>}</td>
+                  <td className="py-1.5 pr-3 font-medium">{e.label} {e.required && <Badge tone="warn">Required</Badge>}</td>
                   <td className="py-1.5 text-muted">{e.detail}</td>
                 </tr>
               ))}
@@ -250,12 +250,12 @@ function JourneyDetail({ product, known, journey: j, onSelect }: Detail<"journey
         <ol className="space-y-2.5">
           {j.steps.map((step, i) => (
             <li key={i} className="grid grid-cols-[1.75rem_1fr] rounded-md bg-white p-3">
-              <span className="font-semibold text-pine">{i + 1}</span>
+              <span className="font-semibold text-link">{i + 1}</span>
               <div>
                 <p className="font-medium">{step.action}</p>
                 <p className="text-muted">{step.result}</p>
                 {step.screenId && names.has(step.screenId) && (
-                  <button type="button" className="mt-0.5 text-[13px] text-pine underline" onClick={() => onSelect(step.screenId!, names.get(step.screenId!)!)}>{names.get(step.screenId)}</button>
+                  <button type="button" className="mt-0.5 text-[13px] text-link underline" onClick={() => onSelect(step.screenId!, names.get(step.screenId!)!)}>{names.get(step.screenId)}</button>
                 )}
               </div>
             </li>

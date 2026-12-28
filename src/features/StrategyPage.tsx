@@ -32,7 +32,7 @@ export function StrategyPage({ product }: { product: string }) {
     >
       <JobStatus job={job} label="Working on priorities" />
       {strategy.description && <p className="mt-3 text-base">{strategy.description}</p>}
-      <Section title="Approved priorities" aside={approved.length > 5 && <Badge tone="amber">More than five. Which would you drop?</Badge>}>
+      <Section title="Approved priorities" aside={approved.length > 5 && <Badge tone="warn">More than five. Which would you drop?</Badge>}>
         {!approved.length && !adding && <p className="text-muted">Nothing approved yet. Until you approve a priority, the PM treats direction as provisional.</p>}
         <div className="space-y-3">
           {adding && (
@@ -75,7 +75,7 @@ function PriorityCard({ product, priority: p }: { product: string; priority: Pri
     );
   }
   return (
-    <article className={`rounded-lg border bg-white p-4 ${approved ? "border-pine/40" : "border-dashed border-line"}`}>
+    <article className={`rounded-lg border bg-white p-4 ${approved ? "border-brand" : "border-dashed border-line"}`}>
       <h4 className="text-[15px] font-semibold">{p.title}</h4>
       <dl className="mt-2 grid grid-cols-[9rem_1fr] gap-x-3 gap-y-1">
         {FIELDS.slice(1).map(({ key, label }) => p[key] && (
@@ -96,7 +96,7 @@ function Editor({ draft, save, onSave, onCancel }: { draft: PriorityDraft; save:
   const [value, setValue] = useState<PriorityDraft>({ ...EMPTY, ...Object.fromEntries(FIELDS.map(({ key }) => [key, draft[key]])) });
   return (
     <form
-      className="space-y-2.5 rounded-lg border border-pine/40 bg-white p-4"
+      className="space-y-2.5 rounded-lg border border-brand bg-white p-4"
       onSubmit={(e) => {
         e.preventDefault();
         onSave(value);

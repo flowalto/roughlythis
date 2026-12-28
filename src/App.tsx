@@ -11,7 +11,7 @@ import { Settings } from "./features/Settings";
 import { Sources } from "./features/Sources";
 import { StrategyPage } from "./features/StrategyPage";
 import { useAction, useUi, type View } from "./state";
-import { Contained, Notice } from "./ui";
+import { Contained, Mark, Notice } from "./ui";
 
 const MENU: { view: View; label: string; icon: typeof Compass }[] = [
   { view: "ideas", label: "Ideas", icon: Lightbulb },
@@ -46,7 +46,7 @@ export function App() {
     if (product) localStorage.setItem("last-product", product);
   }, [product]);
 
-  if (products.error) return <div className="p-8"><Notice tone="brick">{String(products.error)}</Notice></div>;
+  if (products.error) return <div className="p-8"><Notice tone="error">{String(products.error)}</Notice></div>;
   if (!list) return null;
   if (adding || !list.length) return <NewProduct onClose={list.length ? () => setAdding(false) : undefined} onCreated={() => setAdding(false)} />;
   if (!product) return null;
@@ -66,17 +66,18 @@ function Workspace({ product, products, onAdd }: { product: string; products: Pr
   }, [view, record]);
   return (
     <div className="flex h-full">
-      <aside className="flex w-52 shrink-0 flex-col border-r border-line bg-panel p-3">
+      <aside className="flex w-52 shrink-0 flex-col bg-side p-3 text-side-text">
+        <p className="mb-4 mt-1 flex items-center gap-2 px-1 text-base font-semibold text-white"><span className="text-brand"><Mark size={26} /></span> Roughly This</p>
         <div className="mb-4 flex gap-1.5">
           <select
             aria-label="Product"
             value={product}
             onChange={(e) => setProduct(e.target.value)}
-            className="min-w-0 flex-1 rounded-md border border-line bg-white px-2 py-1.5 font-semibold"
+            className="min-w-0 flex-1 rounded-md bg-side-raised px-2 py-1.5 font-semibold text-white"
           >
             {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
-          <button type="button" aria-label="New product" title="New product" onClick={onAdd} className="rounded-md border border-line bg-white px-2 hover:bg-paper">
+          <button type="button" aria-label="New product" title="New product" onClick={onAdd} className="rounded-md bg-side-raised px-2 hover:text-white">
             <Plus size={15} />
           </button>
         </div>
@@ -87,7 +88,7 @@ function Workspace({ product, products, onAdd }: { product: string; products: Pr
               type="button"
               aria-current={view === v ? "page" : undefined}
               onClick={() => go(v, view === v ? null : undefined)}
-              className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left ${view === v ? "bg-pine text-white" : "hover:bg-paper"}`}
+              className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left ${view === v ? "bg-brand font-semibold text-ink" : "hover:bg-side-raised hover:text-white"}`}
             >
               <Icon size={16} /> {label}
             </button>
@@ -95,7 +96,7 @@ function Workspace({ product, products, onAdd }: { product: string; products: Pr
         </nav>
       </aside>
       <main ref={main} className="min-w-0 flex-1 overflow-y-auto">
-        {action.error && <div className="px-8 pt-4"><Notice tone="brick" onDismiss={action.dismiss}>{action.error}</Notice></div>}
+        {action.error && <div className="px-8 pt-4"><Notice tone="error" onDismiss={action.dismiss}>{action.error}</Notice></div>}
         <Contained key={view}>{Page ? <Page product={product} /> : <Settings />}</Contained>
       </main>
       {chatOpen ? (

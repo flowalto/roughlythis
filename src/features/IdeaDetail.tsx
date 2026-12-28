@@ -48,7 +48,7 @@ export function IdeaDetail({ product, idea }: { product: string; idea: Idea }) {
     >
       <div className="space-y-2">
         <JobStatus job={job} label="Investigating" />
-        {idea.error && !job.error && !busy && <Notice tone="brick">{idea.error}</Notice>}
+        {idea.error && !job.error && !busy && <Notice tone="error">{idea.error}</Notice>}
         {idea.needsReview && (
           <Notice>
             <p><strong>The product changed since this was recommended.</strong> {idea.needsReview}</p>
@@ -104,7 +104,7 @@ export function IdeaDetail({ product, idea }: { product: string; idea: Idea }) {
 }
 
 function LinkButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
-  return <button type="button" className="text-[13px] text-pine underline" onClick={onClick}>{children}</button>;
+  return <button type="button" className="text-[13px] text-link underline" onClick={onClick}>{children}</button>;
 }
 
 /** Points the conversation at one part of the idea. */
@@ -115,7 +115,7 @@ function Ask({ idea, focus, label }: { idea: Idea; focus: Focus; label: string }
       type="button"
       aria-label={`Ask about: ${label}`}
       onClick={() => ask({ id: idea.id, label: `Ideas / ${idea.title} / ${label.replaceAll(" / ", ", ")}`, focus })}
-      className="inline-flex shrink-0 items-center gap-1 text-[13px] text-pine underline"
+      className="inline-flex shrink-0 items-center gap-1 text-[13px] text-link underline"
     >
       <MessageCircleQuestion size={14} /> Ask
     </button>
@@ -138,17 +138,17 @@ function RecommendationCard({ product, idea, rec }: { product: string; idea: Ide
       <div className="flex items-start justify-between gap-3">
         <h4 className="text-[15px] font-semibold">{rec.title}</h4>
         <div className="flex shrink-0 items-center gap-2">
-          {yours ? <Badge tone="pine">Your choice</Badge> : <Badge tone={callTone(rec.call)}>PM: {CALLS[rec.call]}</Badge>}
-          {!yours && rec.founderCall && <Badge tone="pine">You: {CALLS[rec.founderCall]}</Badge>}
+          {yours ? <Badge tone="brand">Your choice</Badge> : <Badge tone={callTone(rec.call)}>PM: {CALLS[rec.call]}</Badge>}
+          {!yours && rec.founderCall && <Badge tone="brand">You: {CALLS[rec.founderCall]}</Badge>}
         </div>
       </div>
-      {rec.founderReason && <p className="mt-2 rounded-md bg-pine-soft px-3 py-2 text-[13px]"><span className="font-medium text-pine">Your reason:</span> {rec.founderReason}</p>}
+      {rec.founderReason && <p className="mt-2 rounded-md bg-brand-soft px-3 py-2 text-[13px]"><span className="font-medium text-link">Your reason:</span> {rec.founderReason}</p>}
       <div className="mt-2 space-y-3">
         <Prose>{rec.summary}</Prose>
         <Labelled label={yours ? "What it gains" : "Why"}><Prose>{rec.rationale}</Prose></Labelled>
         {rec.objection && <Labelled label={yours ? "What it costs" : "Strongest argument against"}><Prose>{rec.objection}</Prose></Labelled>}
         <details className="group">
-          <summary className="cursor-pointer text-[13px] text-pine">More on this recommendation</summary>
+          <summary className="cursor-pointer text-[13px] text-link">More on this recommendation</summary>
           <div className="mt-2 space-y-3">
             {rec.displaces && <Labelled label="What it pushes back">{rec.displaces}</Labelled>}
             {rec.ux && <Labelled label="Effect on the experience"><Prose>{rec.ux}</Prose></Labelled>}
@@ -191,7 +191,7 @@ function RecommendationCard({ product, idea, rec }: { product: string; idea: Ide
               <Button onClick={() => setDeciding("reject")}>Reject</Button>
             </>
           )}
-          {rec.status === "accepted" && <><Badge tone="pine">On your roadmap</Badge>{rec.roadmapId && <Button onClick={() => go("roadmap", rec.roadmapId)}>Open plan</Button>}</>}
+          {rec.status === "accepted" && <><Badge tone="brand">On your roadmap</Badge>{rec.roadmapId && <Button onClick={() => go("roadmap", rec.roadmapId)}>Open plan</Button>}</>}
           {rec.status === "rejected" && <><Badge>You rejected this</Badge><Button onClick={() => act("reopen_recommendation", { id: rec.id })}>Reopen</Button></>}
           <span className="ml-auto"><Ask idea={idea} focus={{ kind: "recommendation", key: rec.id }} label={rec.title} /></span>
         </div>
@@ -239,7 +239,7 @@ function Options({ product, idea }: { product: string; idea: Idea }) {
         {idea.options.map((o) => (
           <li key={o.title} className="py-3">
             <div className="flex items-start justify-between gap-3">
-              <p className="font-medium">{o.title} {o.chosen && <Badge tone="pine">PM's pick</Badge>}</p>
+              <p className="font-medium">{o.title} {o.chosen && <Badge tone="brand">PM's pick</Badge>}</p>
               <div className="flex shrink-0 items-center gap-3">
                 {!o.chosen && !taken(o) && <LinkButton onClick={() => act("choose_option", { idea: idea.id, title: o.title, reason: "" })}>Do this instead</LinkButton>}
                 <Ask idea={idea} focus={{ kind: "option", key: o.title }} label={o.title} />
@@ -271,8 +271,8 @@ function Findings({ idea }: { idea: Idea }) {
             </div>
             {f.question && <p className="mt-0.5">{f.finding}</p>}
             <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[13px] text-muted">
-              {f.stance !== "context" && <Badge tone={f.stance === "for" ? "pine" : "amber"}>{f.stance === "for" ? "For the idea" : "Against the idea"}</Badge>}
-              <Badge tone={f.basis === "inference" ? "amber" : "plain"}>{BASIS[f.basis]}</Badge>
+              {f.stance !== "context" && <Badge tone={f.stance === "for" ? "brand" : "warn"}>{f.stance === "for" ? "For the idea" : "Against the idea"}</Badge>}
+              <Badge tone={f.basis === "inference" ? "warn" : "plain"}>{BASIS[f.basis]}</Badge>
               <span className="min-w-0 break-words">{f.source}</span>
             </p>
           </li>

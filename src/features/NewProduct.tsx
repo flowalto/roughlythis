@@ -4,7 +4,7 @@ import { FolderOpen, GitBranch } from "lucide-react";
 import { useState } from "react";
 import { invoke, type Product } from "../api";
 import { useUi } from "../state";
-import { Area, Button, Notice } from "../ui";
+import { Area, Button, Mark, Notice } from "../ui";
 import { RepoPicker } from "./RepoPicker";
 
 export function NewProduct({ onClose, onCreated }: { onClose?: () => void; onCreated: () => void }) {
@@ -42,10 +42,11 @@ export function NewProduct({ onClose, onCreated }: { onClose?: () => void; onCre
         }}
       >
         <div>
+          <span className="mb-4 inline-block rounded-xl bg-side p-2 text-brand"><Mark size={32} /></span>
           <h1 className="text-2xl font-semibold">New product</h1>
           <p className="mt-1 text-muted">Only a name is needed. Everything else can come later.</p>
         </div>
-        {error && <Notice tone="brick">{error}</Notice>}
+        {error && <Notice tone="error">{error}</Notice>}
         <label className="block">
           <span className="mb-1 block font-medium">Name</span>
           <input autoFocus required value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-md border border-line bg-white p-2.5" />

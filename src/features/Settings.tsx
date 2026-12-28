@@ -30,8 +30,8 @@ function Claude() {
       </p>
       {c && (
         <div className="space-y-2">
-          {c.loggedIn && <Notice tone="pine">Connected to Claude Code {c.version}{c.plan && ` on the ${c.plan} plan`}.</Notice>}
-          {c.notice && <Notice tone={c.loggedIn ? "amber" : "brick"}>{c.notice} Saved work can still be read, edited and copied.</Notice>}
+          {c.loggedIn && <Notice tone="brand">Connected to Claude Code {c.version}{c.plan && ` on the ${c.plan} plan`}.</Notice>}
+          {c.notice && <Notice tone={c.loggedIn ? "warn" : "error"}>{c.notice} Saved work can still be read, edited and copied.</Notice>}
         </div>
       )}
       <form
@@ -69,9 +69,9 @@ function PromptEditor({ prompt }: { prompt: Prompt }) {
   };
   return (
     <details className="rounded-lg border border-line bg-white p-3">
-      <summary className="cursor-pointer font-medium">{prompt.name} {prompt.overridden && <Badge tone="amber">Edited</Badge>}</summary>
+      <summary className="cursor-pointer font-medium">{prompt.name} {prompt.overridden && <Badge tone="warn">Edited</Badge>}</summary>
       <div className="mt-3 space-y-2">
-        {error && <Notice tone="brick">{error}</Notice>}
+        {error && <Notice tone="error">{error}</Notice>}
         <Area rows={14} aria-label={`${prompt.name} instructions`} value={text} onChange={(e) => setText(e.target.value)} className="font-mono text-[13px]" />
         <div className="flex gap-2">
           <Button primary disabled={text === prompt.text || !text.trim()} onClick={() => save(text)}>Save</Button>

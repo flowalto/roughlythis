@@ -89,7 +89,7 @@ function SourceCard({ product, source }: { product: string; source: Source }) {
       <div className="mt-3 space-y-2">
         <JobStatus job={job} label="Scanning" />
         {switched && !job.running && <Notice>The last scan read the other copy. Refresh to bring the product pages in line with this one.</Notice>}
-        {unchanged && <Notice tone="pine">Nothing has changed since the last scan, so Claude was not called.</Notice>}
+        {unchanged && <Notice tone="brand">Nothing has changed since the last scan, so Claude was not called.</Notice>}
         {scan && (scan.status === "failed" || scan.status === "cancelled") && !job.running && !job.error && (
           <Notice>The last scan did not finish: {scan.error}. {first ? "" : "The findings below are from the last good scan."}</Notice>
         )}
@@ -98,7 +98,7 @@ function SourceCard({ product, source }: { product: string; source: Source }) {
       {scan?.status === "complete" && (
         <>
           {scan.changes.length > 0 && (
-            <Section title="What changed" aside={<button type="button" className="text-[13px] text-pine underline" onClick={() => go("ideas")}>See affected ideas</button>}>
+            <Section title="What changed" aside={<button type="button" className="text-[13px] text-link underline" onClick={() => go("ideas")}>See affected ideas</button>}>
               <ul className="list-disc space-y-1 pl-5">{scan.changes.map((c) => <li key={c}>{c}</li>)}</ul>
             </Section>
           )}
@@ -136,7 +136,7 @@ function Copies({ product, source }: { product: string; source: Source }) {
         <input type="radio" name={`reads-${source.id}`} aria-label={`The PM reads ${title}`} checked={source.reads === copy} onChange={() => set({ reads: copy })} className="mt-1" />
       )}
       <div className="min-w-0 flex-1">
-        <p className="font-medium">{title} {both && source.reads === copy && <Badge tone="pine">The PM reads this one</Badge>}</p>
+        <p className="font-medium">{title} {both && source.reads === copy && <Badge tone="brand">The PM reads this one</Badge>}</p>
         <p className="break-words text-[13px] text-muted">{detail}</p>
       </div>
       {aside}
@@ -167,7 +167,7 @@ function Copies({ product, source }: { product: string; source: Source }) {
           : source.kind === "git" && row("github", "GitHub", "This checkout has no GitHub remote.")}
       </ul>
       <div className="mt-3 space-y-2">
-        {link.error && <Notice tone="brick">{String(link.error)}</Notice>}
+        {link.error && <Notice tone="error">{String(link.error)}</Notice>}
         {found?.problem && <Notice>{found.problem}</Notice>}
         {found && both && <Difference link={found} reads={source.reads} onSwitch={(reads) => set({ reads })} />}
       </div>
@@ -177,7 +177,7 @@ function Copies({ product, source }: { product: string; source: Source }) {
 
 function Difference({ link, reads, onSwitch }: { link: Link; reads: Copy; onSwitch: (reads: Copy) => void }) {
   if (!link.local || !link.github) return null;
-  if (link.unrelated) return <Notice tone="brick">These two copies share no history. Check that the folder really is this repository.</Notice>;
+  if (link.unrelated) return <Notice tone="error">These two copies share no history. Check that the folder really is this repository.</Notice>;
   const { ahead, behind } = link;
   const same = link.local.commit === link.github.commit;
   // A failed comparison is not the same as no difference.
@@ -210,7 +210,7 @@ function Files({ title, files }: { title: string; files: string[] }) {
   if (!files.length) return null;
   return (
     <details>
-      <summary className="cursor-pointer text-[13px] text-pine">{title}: {count(files.length, "file")}</summary>
+      <summary className="cursor-pointer text-[13px] text-link">{title}: {count(files.length, "file")}</summary>
       <ul className="mt-1 max-h-52 overflow-y-auto pl-4 font-mono text-xs leading-relaxed">{files.map((f) => <li key={f}>{f}</li>)}</ul>
     </details>
   );
@@ -221,7 +221,7 @@ function WhatIsRead({ product, source, first }: { product: string; source: Sourc
   const { act } = useAction(product);
   const [shown, setShown] = useState(first);
   if (!shown) {
-    return <button type="button" className="mt-3 text-[13px] text-pine underline" onClick={() => setShown(true)}>{source.skip.length ? `What is read (${count(source.skip.length, "folder")} left out)` : "What is read"}</button>;
+    return <button type="button" className="mt-3 text-[13px] text-link underline" onClick={() => setShown(true)}>{source.skip.length ? `What is read (${count(source.skip.length, "folder")} left out)` : "What is read"}</button>;
   }
   return <Reading product={product} source={source} onSkip={(skip) => act("set_source", { id: source.id, reads: source.reads, gitRef: source.gitRef, skip })} />;
 }
@@ -234,7 +234,7 @@ function Reading({ product, source, onSkip }: { product: string; source: Source;
   const names = [...new Set([...folders.keys(), ...source.skip])].sort();
   return (
     <Section title="What is read">
-      {preview.error ? <Notice tone="brick">{String(preview.error)}</Notice> : !preview.data ? <p className="text-muted">Checking the files…</p> : (
+      {preview.error ? <Notice tone="error">{String(preview.error)}</Notice> : !preview.data ? <p className="text-muted">Checking the files…</p> : (
         <>
           <p>
             {count(files.length, "text file")} will be copied to a temporary folder and read by your own Claude Code, which sends what it reads to Anthropic. Ignored files,
@@ -255,7 +255,7 @@ function Reading({ product, source, onSkip }: { product: string; source: Source;
             </fieldset>
           )}
           <details className="mt-3">
-            <summary className="cursor-pointer text-pine">See the files</summary>
+            <summary className="cursor-pointer text-link">See the files</summary>
             <ul className="mt-1 max-h-52 overflow-y-auto font-mono text-xs leading-relaxed">{files.map((f) => <li key={f}>{f}</li>)}</ul>
           </details>
           <Gaps gaps={preview.data.gaps} />

@@ -6,7 +6,7 @@ import { Area, Badge, Button, Page } from "../ui";
 import { IdeaDetail } from "./IdeaDetail";
 
 export const CALLS: Record<Call, string> = { pursue: "Pursue", narrow: "Narrow", test: "Test first", defer: "Defer", decline: "Decline" };
-export const callTone = (call: Call) => (call === "pursue" || call === "narrow" ? "pine" : call === "test" ? "amber" : "plain");
+export const callTone = (call: Call) => (call === "pursue" || call === "narrow" ? "brand" : call === "test" ? "warn" : "plain");
 
 type Group = "waiting" | "investigating" | "inbox" | "decided" | "parked" | "rejected";
 const GROUPS: { group: Group; label: string }[] = [
@@ -51,7 +51,7 @@ function List({ product, ideas, filter, setFilter }: { product: string; ideas: I
                 type="button"
                 aria-pressed={filter === t.group}
                 onClick={() => setFilter(t.group)}
-                className={`rounded-md px-2.5 py-1 text-[13px] ${filter === t.group ? "bg-pine-soft font-semibold text-pine" : "text-muted hover:bg-panel"}`}
+                className={`rounded-md px-2.5 py-1 text-[13px] ${filter === t.group ? "bg-brand-soft font-semibold text-link" : "text-muted hover:bg-panel"}`}
               >
                 {t.label} {t.count}
               </button>
@@ -91,7 +91,7 @@ function Row({ product, idea }: { product: string; idea: Idea }) {
       </td>
       <td className="py-3 pr-4">
         {job.running || idea.status === "investigating" ? (
-          <p className="flex items-start gap-2 text-pine"><Loader2 size={14} className="mt-1 shrink-0 animate-spin" /><span className="line-clamp-2 min-w-0 break-words">{job.step || "Investigating"}</span></p>
+          <p className="flex items-start gap-2 text-link"><Loader2 size={14} className="mt-1 shrink-0 animate-spin" /><span className="line-clamp-2 min-w-0 break-words">{job.step || "Investigating"}</span></p>
         ) : idea.verdict ? (
           <>
             <p className="line-clamp-3">{idea.verdict}</p>
@@ -102,7 +102,7 @@ function Row({ product, idea }: { product: string; idea: Idea }) {
               {priority && <span className="min-w-0 truncate" title={priority.title}>for “{priority.title}”</span>}
             </p>
           </>
-        ) : idea.error ? <Badge tone="brick">Did not finish</Badge> : <span className="text-muted">Not looked at yet</span>}
+        ) : idea.error ? <Badge tone="error">Did not finish</Badge> : <span className="text-muted">Not looked at yet</span>}
       </td>
       <td className="py-3 pr-4"><Decision idea={idea} /></td>
       <td className="py-3 text-[13px] text-muted">{idea.investigatedAt && new Date(idea.investigatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</td>
@@ -118,9 +118,9 @@ function Decision({ idea }: { idea: Idea }) {
   const rejected = count((r) => r.status === "rejected");
   return (
     <div className="flex flex-col items-start gap-1">
-      {idea.needsReview && <Badge tone="amber">Product changed, look again</Badge>}
-      {planned > 0 && <Badge tone="pine">{planned > 1 ? `${planned} on roadmap` : "On roadmap"}</Badge>}
-      {overruled.map((r) => <Badge key={r.id} tone="pine">You said {CALLS[r.founderCall!].toLowerCase()}</Badge>)}
+      {idea.needsReview && <Badge tone="warn">Product changed, look again</Badge>}
+      {planned > 0 && <Badge tone="brand">{planned > 1 ? `${planned} on roadmap` : "On roadmap"}</Badge>}
+      {overruled.map((r) => <Badge key={r.id} tone="brand">You said {CALLS[r.founderCall!].toLowerCase()}</Badge>)}
       {rejected > 0 && <Badge>{rejected > 1 ? `${rejected} rejected` : "Rejected"}</Badge>}
       {idea.status === "recommended" && waiting > 0 && <span className="text-[13px]">{waiting > 1 ? `${waiting} to decide` : "To decide"}</span>}
     </div>
@@ -143,7 +143,7 @@ function Entry({ product }: { product: string }) {
 
   return (
     <form
-      className="mb-7 rounded-lg border border-line bg-white focus-within:border-pine"
+      className="mb-7 rounded-lg border border-line bg-white focus-within:border-link"
       onSubmit={(e) => {
         e.preventDefault();
         void save(true);
@@ -186,14 +186,14 @@ function Foundation({ product }: { product: string }) {
   ];
   if (steps.every((s) => s.done)) return null;
   return (
-    <section className="mb-5 rounded-lg bg-amber-soft px-4 py-3">
+    <section className="mb-5 rounded-lg bg-brand-soft px-4 py-3">
       <h2 className="font-semibold">Advice will be generic until the PM knows a little more</h2>
       <ul className="mt-2 space-y-1.5">
         {steps.map((s) => (
           <li key={s.view} className="flex items-center gap-2">
-            {s.done ? <Check size={15} className="text-pine" /> : <Circle size={15} className="text-amber" />}
+            {s.done ? <Check size={15} className="text-link" /> : <Circle size={15} className="text-muted" />}
             <span className={s.done ? "text-muted line-through" : ""}>{s.label}</span>
-            {!s.done && <button type="button" className="font-medium text-pine underline" onClick={() => go(s.view)}>{s.action}</button>}
+            {!s.done && <button type="button" className="font-medium text-link underline" onClick={() => go(s.view)}>{s.action}</button>}
           </li>
         ))}
       </ul>

@@ -28,10 +28,10 @@ export function Roadmap({ product }: { product: string }) {
             <h2 className="mb-2 text-[13px] font-semibold text-muted">{label}</h2>
             <div className="space-y-2">
               {items.filter((i) => i.lane === lane).map((i) => (
-                <button key={i.id} type="button" onClick={() => go("roadmap", i.id)} className="block w-full rounded-lg border border-line bg-white p-3 text-left hover:border-pine">
+                <button key={i.id} type="button" onClick={() => go("roadmap", i.id)} className="block w-full rounded-lg border border-line bg-white p-3 text-left hover:border-brand">
                   <span className="block font-medium">{i.title}</span>
                   <span className="mt-2 flex flex-wrap gap-1">
-                    {i.needsReview && <Badge tone="amber">Review</Badge>}
+                    {i.needsReview && <Badge tone="warn">Review</Badge>}
                     {i.handoff?.copiedAt && <Badge>Prompt copied</Badge>}
                   </span>
                 </button>
@@ -83,7 +83,7 @@ function Detail({ product, item }: { product: string; item: RoadmapItem }) {
     >
       <div className="space-y-2">
         <JobStatus job={job} label="Drafting the plan" />
-        {item.error && !job.error && !job.running && <Notice tone="brick">{item.error}</Notice>}
+        {item.error && !job.error && !job.running && <Notice tone="error">{item.error}</Notice>}
         {item.needsReview && (
           <Notice>
             <p><strong>The product changed since this was planned.</strong> {item.needsReview} That does not mean this work is done.</p>
@@ -92,11 +92,11 @@ function Detail({ product, item }: { product: string; item: RoadmapItem }) {
         )}
       </div>
       <p className="mt-4 text-base">{item.outcome}</p>
-      {item.ideaIds.map((id) => <button key={id} type="button" className="mt-1 text-[13px] text-pine underline" onClick={() => go("ideas", id)}>See the idea behind this</button>)}
+      {item.ideaIds.map((id) => <button key={id} type="button" className="mt-1 text-[13px] text-link underline" onClick={() => go("ideas", id)}>See the idea behind this</button>)}
       {planned && (
         <>
           <Section title={item.stories.length === 1 ? "User story" : "User stories"}>
-            <div className="space-y-3">{item.stories.map((s, i) => <div key={i} className="border-l-2 border-pine pl-3"><p className="text-[15px]">{s.story}</p><p className="mt-1 text-muted">If it goes wrong: {s.failurePath}</p></div>)}</div>
+            <div className="space-y-3">{item.stories.map((s, i) => <div key={i} className="border-l-2 border-brand pl-3"><p className="text-[15px]">{s.story}</p><p className="mt-1 text-muted">If it goes wrong: {s.failurePath}</p></div>)}</div>
           </Section>
           {frame && (
             <Section title="Proposed flow">
@@ -108,14 +108,14 @@ function Detail({ product, item }: { product: string; item: RoadmapItem }) {
                     type="button"
                     aria-selected={f.key === frame.key}
                     onClick={() => setFrameKey(f.key)}
-                    className={`rounded-md border px-2.5 py-1 ${f.key === frame.key ? "border-pine bg-pine-soft font-medium text-pine" : "border-line bg-white"}`}
+                    className={`rounded-md border px-2.5 py-1 ${f.key === frame.key ? "border-brand bg-brand-soft font-medium text-link" : "border-line bg-white"}`}
                   >
                     {i + 1}. {f.name}
                   </button>
                 ))}
               </div>
               <div className="mb-2 flex items-center gap-2 text-[13px] text-muted">
-                <Badge tone={frame.kind === "proposed" ? "pine" : "plain"}>{frame.kind === "proposed" ? "Proposed" : "As it is today"}</Badge>
+                <Badge tone={frame.kind === "proposed" ? "brand" : "plain"}>{frame.kind === "proposed" ? "Proposed" : "As it is today"}</Badge>
                 Sketch, not a screenshot. {frame.goal}
               </div>
               <FrameView frame={frame} onGo={setFrameKey} />

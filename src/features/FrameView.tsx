@@ -24,13 +24,13 @@ function Element({ element: e, onGo }: { element: FrameElement; onGo: (key: stri
     case "text":
       return <p>{e.text}</p>;
     case "notice":
-      return <p className={`rounded border px-3 py-2 ${e.tone === "error" ? "border-brick text-brick" : "border-ink/40"}`}>{e.text}</p>;
+      return <p className={`rounded border px-3 py-2 ${e.tone === "error" ? "border-error text-error" : "border-ink/40"}`}>{e.text}</p>;
     case "field":
       return (
         <div>
           <p className="text-[13px]">{e.label}{e.required && " (required)"}</p>
-          <p className={`mt-0.5 min-h-8 rounded border px-2 py-1.5 ${e.error ? "border-brick" : "border-ink/40"}`}>{e.value}</p>
-          {e.error && <p className="mt-0.5 text-[13px] text-brick">{e.error}</p>}
+          <p className={`mt-0.5 min-h-8 rounded border px-2 py-1.5 ${e.error ? "border-error" : "border-ink/40"}`}>{e.value}</p>
+          {e.error && <p className="mt-0.5 text-[13px] text-error">{e.error}</p>}
         </div>
       );
     case "table":

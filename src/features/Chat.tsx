@@ -19,7 +19,7 @@ export function Chat({ product }: { product: string }) {
         <button type="button" aria-label="Hide conversation" title="Hide conversation" onClick={toggleChat} className="rounded p-1 hover:bg-paper"><PanelRightClose size={16} /></button>
       </header>
       {part && (
-        <div className="flex items-start gap-2 border-b border-line bg-pine-soft px-4 py-2 text-[13px] text-pine">
+        <div className="flex items-start gap-2 border-b border-line bg-brand-soft px-4 py-2 text-[13px] text-link">
           <p className="line-clamp-2 min-w-0 flex-1">Asking about the {target.focus!.kind}: {part}</p>
           <button type="button" className="font-medium underline" onClick={() => aim({ ...target, focus: null, label: target.label.split(" / ").slice(0, -1).join(" / ") })}>Clear</button>
         </div>
@@ -100,7 +100,7 @@ function ChangeNote({ product, target, change }: { product: string; target: stri
   const { act } = useAction(product);
   const known = useData<Knowledge>(product, "get_knowledge").data;
   const ideas = useData<Idea[]>(product, "list_ideas").data;
-  if (change.type === "frames") return <p className="mt-2 rounded-md bg-pine-soft px-3 py-2 text-[13px] text-pine">Redrew {change.keys.length === 1 ? "one frame" : `${change.keys.length} frames`}. The others are unchanged.</p>;
+  if (change.type === "frames") return <p className="mt-2 rounded-md bg-brand-soft px-3 py-2 text-[13px] text-link">Redrew {change.keys.length === 1 ? "one frame" : `${change.keys.length} frames`}. The others are unchanged.</p>;
 
   let undo: (() => unknown) | undefined;
   if (change.type === "correction") {
@@ -111,11 +111,11 @@ function ChangeNote({ product, target, change }: { product: string; target: stri
     if (idea && change.before && idea.problem === change.value) undo = () => act("set_idea_problem", { id: idea.id, revision: idea.revision, problem: change.before });
   }
   return (
-    <div className="mt-2 rounded-md bg-pine-soft px-3 py-2 text-[13px]">
-      <p className="font-medium text-pine">{change.type === "correction" ? `Changed ${change.field}` : "Changed the problem"}</p>
+    <div className="mt-2 rounded-md bg-brand-soft px-3 py-2 text-[13px]">
+      <p className="font-medium text-link">{change.type === "correction" ? `Changed ${change.field}` : "Changed the problem"}</p>
       <p className="text-muted line-through">{change.type === "correction" ? change.observed : change.before}</p>
       <p>{change.value}</p>
-      {undo ? <button type="button" className="mt-1 font-medium text-pine underline" onClick={undo}>Undo</button> : <p className="mt-1 text-muted">Undone or since replaced</p>}
+      {undo ? <button type="button" className="mt-1 font-medium text-link underline" onClick={undo}>Undo</button> : <p className="mt-1 text-muted">Undone or since replaced</p>}
     </div>
   );
 }

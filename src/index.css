@@ -1,18 +1,26 @@
 @import "tailwindcss";
 
+/* Gold on charcoal. Named by role, so a restyle happens here and nowhere else.
+   Gold is a fill under dark text, or a mark on charcoal. On the light page it has
+   too little contrast to be text or the only sign of anything. */
 @theme {
   --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --color-paper: #faf8f3;
-  --color-panel: #f2eee4;
-  --color-line: #dcd5c5;
-  --color-ink: #23251f;
-  --color-muted: #6a6a5e;
-  --color-pine: #1f4d42;
-  --color-pine-soft: #dfeae4;
-  --color-amber: #8f5410;
-  --color-amber-soft: #f8e8cf;
-  --color-brick: #9c2f22;
-  --color-brick-soft: #f7deda;
+  --color-paper: #faf9f5;
+  --color-panel: #f1eee6;
+  --color-line: #dcd7ca;
+  --color-ink: #26241f;
+  --color-muted: #65615a;
+  --color-link: #26241f;
+  --color-brand: #f0b41c;
+  --color-brand-soft: #fcefc9;
+  --color-warn: #8a3f0c;
+  --color-warn-soft: #fbe2cf;
+  --color-error: #a01235;
+  --color-error-soft: #fadfe4;
+  /* The sidebar, the only dark surface. */
+  --color-side: #26241f;
+  --color-side-raised: #3a3731;
+  --color-side-text: #c9c4b8;
 }
 
 html,
@@ -25,9 +33,21 @@ body {
   background: var(--color-paper);
   color: var(--color-ink);
   font-size: 14px;
+  accent-color: var(--color-ink);
+}
+
+/* Links are ink, so the gold line under them is what sets them apart. */
+.underline {
+  text-decoration-color: var(--color-brand);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-pine);
+  outline: 2px solid var(--color-ink);
   outline-offset: 1px;
+}
+
+.bg-side :focus-visible {
+  outline-color: var(--color-brand);
 }
