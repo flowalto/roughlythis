@@ -214,7 +214,11 @@ async fn cedar_dns_flow() {
     assert_eq!(before.frames[1], after.frames[1], "unselected frame untouched");
     let handoff = after.handoff.unwrap();
     assert_eq!((handoff.prompt.as_str(), handoff.stale), ("Second prompt", false));
-    b.store.mark_copied(&product, &handoff.id).unwrap();
+    b.store.mark_copied(&product, &handoff.id, "Second prompt").unwrap();
+    assert_eq!(b.store.roadmap_item(&product, &item).unwrap().handoff.unwrap().id, handoff.id);
+    b.store.mark_copied(&product, &handoff.id, "Edited, then copied").unwrap();
+    let copied = b.store.roadmap_item(&product, &item).unwrap().handoff.unwrap();
+    assert_eq!((copied.prompt.as_str(), copied.stale, copied.copied_at.is_some()), ("Edited, then copied", false, true), "what was copied is what is kept and shown");
 
     // 6a. Nothing changed: no model call (the script queue is empty) and no new records.
     assert_eq!(b.agent.pending(), 0);
@@ -265,6 +269,9 @@ async fn cedar_dns_flow() {
         b.store.set_source(&linked, &id, reads, None, &skip.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
         b.store.source(&linked, &id).unwrap()
     };
+
+    assert!(b.repos.missing("cedar/dns").await.is_none());
+    assert!(b.repos.missing("cedar/typo").await.is_some(), "a wrong name never becomes a source");
 
     // Same commit, same fingerprints, even if this checkout has Windows line endings.
     let app = std::fs::read_to_string(b.repo.join("src/App.tsx")).unwrap().replace("\r\n", "\n");
@@ -428,6 +435,14 @@ async fn late_answers_cannot_overwrite_newer_decisions() {
     assert!(after.iter().any(|r| r.id == chosen && r.origin == "founder"));
     let past = b.store.investigations(&product, &idea).unwrap();
     assert_eq!((past.len(), past[0].prompted_by.as_str()), (3, "Look again"), "earlier thinking is kept");
+
+    // What was decided on one idea, and why, reaches the investigation of another.
+    let second = b.store.add_idea(&product, "Something related", "founder").unwrap();
+    b.agent.then(|job| {
+        assert!(job.prompt.contains("Customers are leaving") && job.prompt.contains("Measure first"));
+        investigated("related", json!([]), json!([]))
+    });
+    b.pm().investigate(&product, &second, "").await.unwrap();
 
     // Products never see each other's records, and undo restores the earlier wording.
     assert!(b.store.ideas(&other).unwrap().is_empty());

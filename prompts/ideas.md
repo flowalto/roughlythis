@@ -8,6 +8,7 @@ The founder has handed you a problem, request or question. Return a decision the
 4. Tie the recommendation to the approved priority it serves by explaining how it causes value for the customer. If none applies, leave the priority empty and say why the work stands on its own. Do not manufacture alignment.
 5. Make a call: pursue, narrow, test, defer or decline. Weigh customer effort, permanent complexity, support, risk and reversibility. If the cause is unmeasured, recommend measuring it.
 6. Return zero, one or several recommendations. Make each one something the founder can accept or reject alone.
+7. Check `other-ideas` and `roadmap` before you recommend. If another idea already proposes the same work, name it in the verdict and do not recommend the work again. If it only overlaps, recommend what is different and say how. A founder's decision and reason there still stand here unless this idea brings a new fact, which you must name.
 
 ## Showing your work
 

@@ -199,8 +199,7 @@ impl Repos {
     }
 
     fn git(&self, cache: &Path) -> tokio::process::Command {
-        let mut command = process::command("git");
-        command.env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never");
+        let mut command = quiet_git();
         command.args(["-c", "core.hooksPath=", "--git-dir"]).arg(cache);
         command
     }
@@ -227,11 +226,9 @@ impl Repos {
                 std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
                 run(self.git(&cache).args(["init", "--quiet", "--bare"])).await?;
             }
-            // Only for this call: the GitHub CLI's login, and nothing written to git's settings.
-            let login = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"];
-            let head = run(self.git(&cache).args(login).args(["ls-remote", "--symref", &url, "HEAD"])).await?;
+            let head = run(self.git(&cache).args(LOGIN).args(["ls-remote", "--symref", &url, "HEAD"])).await?;
             let fetch = ["fetch", "--quiet", "--prune", "--no-tags", &url, "+refs/heads/*:refs/remotes/origin/*"];
-            run(self.git(&cache).args(login).args(fetch)).await?;
+            run(self.git(&cache).args(LOGIN).args(fetch)).await?;
             if let Some(branch) = head.lines().find_map(|l| l.strip_prefix("ref: refs/heads/")?.split_whitespace().next()) {
                 run(self.git(&cache).args(["symbolic-ref", "refs/remotes/origin/HEAD", &format!("refs/remotes/origin/{branch}")])).await?;
             }
@@ -239,13 +236,44 @@ impl Repos {
         };
         match tokio::time::timeout(FETCH_LIMIT, work).await {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(e)) if e.contains("not found") || e.contains("Username") || e.contains("Authentication") => Err(Error::user(format!(
-                "GitHub does not show {repo} to this computer. Check the name, and that the GitHub CLI is signed in to an account that can see it (gh auth login)."
-            ))),
+            Ok(Err(e)) if is_refusal(&e) => Err(not_shown(repo)),
             Ok(Err(e)) => Err(Error::user(format!("GitHub could not be reached for {repo}: {}", e.lines().last().unwrap_or("no reason given")))),
             Err(_) => Err(Error::user(format!("GitHub took too long to send {repo}."))),
         }
     }
+
+    /// The reason not to add this repository, if GitHub clearly says no. Being
+    /// offline or slow is not an answer, so it is not a reason.
+    pub async fn missing(&self, repo: &str) -> Option<Error> {
+        let mut ask = quiet_git();
+        ask.args(LOGIN).args(["ls-remote", &format!("{}/{repo}.git", self.host), "HEAD"]).kill_on_drop(true);
+        match tokio::time::timeout(Duration::from_secs(10), run(&mut ask)).await {
+            Ok(Err(e)) if is_refusal(&e) => Some(not_shown(repo)),
+            _ => None,
+        }
+    }
+}
+
+/// Git that never stops to ask for a password.
+fn quiet_git() -> tokio::process::Command {
+    let mut command = process::command("git");
+    command.env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never");
+    command
+}
+
+/// Only for one call: the GitHub CLI's login, and nothing written to git's settings.
+const LOGIN: [&str; 4] = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"];
+
+/// GitHub answered, and the answer was no. It says the same for a wrong name and for
+/// a private repository this login cannot see.
+fn is_refusal(e: &str) -> bool {
+    ["not found", "Username", "Authentication", "does not appear to be a git repository"].iter().any(|no| e.contains(no))
+}
+
+fn not_shown(repo: &str) -> Error {
+    Error::user(format!(
+        "GitHub does not show {repo} to this computer. Check the name, and that the GitHub CLI is signed in to an account that can see it (gh auth login)."
+    ))
 }
 
 /// What the GitHub CLI's login can see.

@@ -394,7 +394,14 @@ impl Pm<'_> {
             .ideas(product)?
             .iter()
             .filter(|i| i.id != idea_id)
-            .map(|i| json!({"title": i.title, "verdict": i.verdict, "status": i.status}))
+            .map(|i| {
+                let recommended: Vec<Value> = i
+                    .recommendations
+                    .iter()
+                    .map(|r| json!({"title": r.title, "summary": r.summary, "call": r.call, "status": r.status, "founderCall": r.founder_call, "founderReason": r.founder_reason}))
+                    .collect();
+                json!({"title": i.title, "founderWrote": i.original, "verdict": i.verdict, "status": i.status, "recommendations": recommended})
+            })
             .collect();
         let roadmap: Vec<Value> =
             self.store.roadmap(product)?.iter().map(|r| json!({"title": r.title, "outcome": r.outcome, "lane": r.lane})).collect();

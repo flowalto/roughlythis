@@ -151,7 +151,7 @@ function Handoff({ product, item, handoff }: { product: string; item: RoadmapIte
     }
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
-    await act("mark_copied", { handoff: handoff.id });
+    await act("mark_copied", { handoff: handoff.id, prompt: text });
   }
 
   return (
@@ -161,7 +161,7 @@ function Handoff({ product, item, handoff }: { product: string; item: RoadmapIte
       <div className="mt-2 flex gap-2">
         {edited && <Button onClick={() => act("edit_prompt", { id: item.id, revision: item.revision, prompt: text })}>Save edits</Button>}
         {edited && <Button onClick={() => setText(handoff.prompt)}>Discard edits</Button>}
-        <Button primary onClick={copy} className="ml-auto">{copied ? <Check size={15} /> : <Copy size={15} />} {copied ? "Copied" : "Copy prompt"}</Button>
+        <Button primary disabled={!text.trim()} onClick={copy} className="ml-auto">{copied ? <Check size={15} /> : <Copy size={15} />} {copied ? "Copied" : "Copy prompt"}</Button>
       </div>
     </Section>
   );

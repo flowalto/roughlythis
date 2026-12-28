@@ -125,12 +125,13 @@ fn check_revision(tx: &Transaction<'_>, id: &str, base: i64) -> Result<()> {
     Ok(())
 }
 
-fn write_handoff(tx: &Transaction<'_>, id: &str, revision: i64, prompt: &str) -> Result<()> {
+fn write_handoff(tx: &Transaction<'_>, item: &str, revision: i64, prompt: &str) -> Result<String> {
+    let id = new_id("hof");
     tx.execute(
         "INSERT INTO handoffs (id,roadmap_id,roadmap_revision,prompt,created_at) VALUES (?1,?2,?3,?4,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-        params![new_id("hof"), id, revision, prompt],
+        params![id, item, revision, prompt],
     )?;
-    Ok(())
+    Ok(id)
 }
 
 impl Store {
@@ -301,10 +302,17 @@ impl Store {
         Ok(())
     }
 
-    /// Copied is only copied. It says nothing about the work being done.
-    pub fn mark_copied(&self, product_id: &str, handoff_id: &str) -> Result<()> {
-        self.product_db(product_id)?
-            .execute("UPDATE handoffs SET copied_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1", [handoff_id])?;
+    /// Copied is only copied. It says nothing about the work being done. Text edited
+    /// before copying becomes the current prompt, so the record is what the coding
+    /// agent received. It keeps its plan revision: copying is not reviewing.
+    pub fn mark_copied(&self, product_id: &str, handoff_id: &str, copied: &str) -> Result<()> {
+        let mut db = self.product_db(product_id)?;
+        let tx = db.transaction()?;
+        let (item, revision, saved): (String, i64, String) =
+            tx.query_row("SELECT roadmap_id,roadmap_revision,prompt FROM handoffs WHERE id=?1", [handoff_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let id = if copied == saved { handoff_id.to_string() } else { write_handoff(&tx, &item, revision, copied)? };
+        tx.execute("UPDATE handoffs SET copied_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1", [id])?;
+        tx.commit()?;
         Ok(())
     }
 

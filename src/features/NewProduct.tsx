@@ -9,7 +9,7 @@ import { RepoPicker } from "./RepoPicker";
 
 export function NewProduct({ onClose, onCreated }: { onClose?: () => void; onCreated: () => void }) {
   const client = useQueryClient();
-  const { setProduct, go } = useUi();
+  const { setProduct, go, setJob } = useUi();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [folder, setFolder] = useState<string | null>(null);
@@ -20,8 +20,14 @@ export function NewProduct({ onClose, onCreated }: { onClose?: () => void; onCre
   async function create() {
     try {
       const product = await invoke<Product>("create_product", { name, description });
-      if (repo) await invoke("add_github_source", { product: product.id, repo });
-      if (folder) await invoke("add_source", { product: product.id, path: folder });
+      try {
+        // The folder first: it is still useful if GitHub cannot be reached.
+        if (folder) await invoke("add_source", { product: product.id, path: folder });
+        if (repo) await invoke("add_github_source", { product: product.id, repo });
+      } catch (e) {
+        // The product exists now. Its Sources page says what was refused and is where to fix it.
+        setJob(`action:${product.id}`, { step: "", error: String(e) });
+      }
       await client.invalidateQueries({ queryKey: ["products"] });
       setProduct(product.id);
       // Straight to what happens next: review the scan, or describe direction.

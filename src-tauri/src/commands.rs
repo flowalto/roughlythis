@@ -108,8 +108,11 @@ pub async fn add_source(app: S<'_>, product: String, path: String) -> Result<Str
 }
 
 #[tauri::command]
-pub fn add_github_source(app: S, product: String, repo: String) -> Result<String> {
+pub async fn add_github_source(app: S<'_>, product: String, repo: String) -> Result<String> {
     let repo = repos::parse_repo(&repo).ok_or_else(|| Error::user("Enter a GitHub repository as owner/name, or paste its address."))?;
+    if let Some(no) = app.repos.missing(&repo).await {
+        return Err(no);
+    }
     app.store.add_github_source(&product, &repo)
 }
 
@@ -250,8 +253,8 @@ pub fn edit_prompt(app: S, product: String, id: String, revision: i64, prompt: S
 }
 
 #[tauri::command]
-pub fn mark_copied(app: S, product: String, handoff: String) -> Result<()> {
-    app.store.mark_copied(&product, &handoff)
+pub fn mark_copied(app: S, product: String, handoff: String, prompt: String) -> Result<()> {
+    app.store.mark_copied(&product, &handoff, &prompt)
 }
 
 #[tauri::command]

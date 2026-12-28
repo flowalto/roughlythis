@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Correction, Feature, Journey, Knowledge, Screen, SourceRef } from "../api";
 import { useAction, useData, useUi } from "../state";
 import { Badge, Button, Notice, Page, Section } from "../ui";
@@ -11,13 +11,17 @@ export function ProductPages({ product }: { product: string }) {
   const { open, go, aim } = useUi();
   const selected = open.product ?? null;
   const [tab, setTab] = useState<Tab>(() => tabOf(selected) ?? "User Interface");
+  // The conversation follows the record on screen, however it was opened.
+  const shown = tab === tabOf(selected) ? [...(known?.features ?? []), ...(known?.screens ?? []), ...(known?.journeys ?? [])].find((r) => r.id === selected) : undefined;
+  const id = shown?.id;
+  const name = shown?.name;
+  useEffect(() => aim(id ? { id, label: `Product / ${name}`, focus: null } : null), [aim, id, name]);
   if (!known) return null;
   const empty = !known.features.length && !known.screens.length;
 
-  function select(id: string, name: string) {
-    go("product", id);
+  function select(id: string) {
+    if (id !== selected) go("product", id);
     setTab(tabOf(id) ?? tab);
-    aim({ id, label: `Product / ${name}`, focus: null });
   }
 
   return (
@@ -65,7 +69,7 @@ export function ProductPages({ product }: { product: string }) {
   );
 }
 
-type Select = (id: string, name: string) => void;
+type Select = (id: string) => void;
 
 const tabOf = (id: string | null): Tab | null =>
   id?.startsWith("fea_") ? "Features" : id?.startsWith("scr_") ? "User Interface" : id?.startsWith("jou_") ? "User Journeys" : null;
@@ -91,7 +95,7 @@ function Tree({ items, selected, onSelect, parent = null }: { items: { id: strin
           <button
             type="button"
             aria-current={selected === item.id ? "true" : undefined}
-            onClick={() => onSelect(item.id, item.name)}
+            onClick={() => onSelect(item.id)}
             className={`w-full rounded px-2 py-1 text-left ${selected === item.id ? "bg-brand-soft font-medium text-link" : "hover:bg-panel"}`}
           >
             {item.name}
@@ -115,7 +119,7 @@ function Overview({ known, onSelect }: { known: Knowledge; onSelect: Select }) {
           <div className="space-y-2">
             {conflicts.map((c) => (
               <Notice key={c.id}>
-                <button type="button" className="font-semibold underline" onClick={() => onSelect(c.recordId, names.get(c.recordId) ?? "")}>{names.get(c.recordId)}</button>: {c.conflict}
+                <button type="button" className="font-semibold underline" onClick={() => onSelect(c.recordId)}>{names.get(c.recordId)}</button>: {c.conflict}
               </Notice>
             ))}
           </div>
@@ -183,7 +187,7 @@ function Links({ title, items, onSelect }: { title: string; items: { id: string;
   return (
     <Section title={title}>
       <div className="flex flex-wrap gap-1.5">
-        {items.map((i) => <button key={i.id} type="button" onClick={() => onSelect(i.id, i.name)} className="rounded-md bg-panel px-2 py-1 text-link underline">{i.name}</button>)}
+        {items.map((i) => <button key={i.id} type="button" onClick={() => onSelect(i.id)} className="rounded-md bg-panel px-2 py-1 text-link underline">{i.name}</button>)}
       </div>
     </Section>
   );
@@ -255,7 +259,7 @@ function JourneyDetail({ product, known, journey: j, onSelect }: Detail<"journey
                 <p className="font-medium">{step.action}</p>
                 <p className="text-muted">{step.result}</p>
                 {step.screenId && names.has(step.screenId) && (
-                  <button type="button" className="mt-0.5 text-[13px] text-link underline" onClick={() => onSelect(step.screenId!, names.get(step.screenId!)!)}>{names.get(step.screenId)}</button>
+                  <button type="button" className="mt-0.5 text-[13px] text-link underline" onClick={() => onSelect(step.screenId!)}>{names.get(step.screenId)}</button>
                 )}
               </div>
             </li>
