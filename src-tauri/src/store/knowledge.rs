@@ -3,6 +3,7 @@
 
 use super::{Decision, Store, log_decision, new_id, rows};
 use crate::error::{Error, Result};
+use crate::repos::placeholder;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -15,8 +16,17 @@ pub type Manifest = BTreeMap<String, String>;
 pub struct Source {
     pub id: String,
     pub kind: String,
+    /// Shown to the founder. Only `Repos::read` may treat it as a folder.
     pub path: String,
     pub purpose: String,
+    /// "owner/name" on GitHub, when this source is there too.
+    pub repo: Option<String>,
+    /// GitHub branch to read or compare with. None means the default one.
+    pub git_ref: Option<String>,
+    /// Which copy the PM reads: "local" or "github".
+    pub reads: String,
+    /// Folders the founder left out.
+    pub skip: Vec<String>,
     pub last_scan: Option<Scan>,
     /// When the baseline in use was taken; survives later failed scans.
     pub baseline_at: Option<String>,
@@ -27,6 +37,8 @@ pub struct Source {
 pub struct Scan {
     pub id: String,
     pub status: String,
+    /// The copy that was read: "local" or "github".
+    pub reads: String,
     pub commit_sha: Option<String>,
     pub branch: Option<String>,
     pub dirty: bool,
@@ -312,6 +324,7 @@ fn read_scan(db: &Connection, id: &str) -> Result<Option<Scan>> {
             Ok(Scan {
                 id: r.get("id")?,
                 status: r.get("status")?,
+                reads: r.get("reads")?,
                 commit_sha: r.get("commit_sha")?,
                 branch: r.get("branch")?,
                 dirty: r.get("dirty")?,
@@ -323,6 +336,10 @@ fn read_scan(db: &Connection, id: &str) -> Result<Option<Scan>> {
             })
         })
         .optional()?)
+}
+
+fn find_repo<'a>(sources: &'a [Source], repo: &str) -> Option<&'a Source> {
+    sources.iter().find(|s| s.repo.as_deref().is_some_and(|r| r.eq_ignore_ascii_case(repo)))
 }
 
 /// Resolves `new_*` placeholders and rejects ids that were never handed out.
@@ -407,6 +424,10 @@ impl Store {
                         kind: r.get("kind")?,
                         path: r.get("path")?,
                         purpose: r.get("purpose")?,
+                        repo: r.get("repo")?,
+                        git_ref: r.get("ref")?,
+                        reads: r.get("reads")?,
+                        skip: serde_json::from_str(&r.get::<_, String>("skip")?).unwrap_or_default(),
                         last_scan: None,
                         baseline_at: r.get("baseline_at")?,
                     },
@@ -423,19 +444,75 @@ impl Store {
             .collect()
     }
 
-    pub fn add_source(&self, product_id: &str, kind: &str, path: &str) -> Result<String> {
+    pub fn source(&self, product_id: &str, id: &str) -> Result<Source> {
+        self.sources(product_id)?.into_iter().find(|s| s.id == id).ok_or_else(|| Error::user("That source is no longer connected."))
+    }
+
+    /// Adds a folder. If its GitHub repository is already connected they become one
+    /// source, which keeps its id and everything learned from it.
+    pub fn add_source(&self, product_id: &str, kind: &str, path: &str, repo: Option<&str>) -> Result<String> {
+        let known = self.sources(product_id)?;
         let db = self.product_db(product_id)?;
-        let existing: Option<String> =
-            db.query_row("SELECT id FROM sources WHERE path=?1 COLLATE NOCASE", [path], |r| r.get(0)).optional()?;
-        if let Some(id) = existing {
-            return Ok(id);
+        if let Some(same) = known.iter().find(|s| s.path.eq_ignore_ascii_case(path)) {
+            if let Some(repo) = repo {
+                self.link_source(product_id, &same.id, repo)?;
+            }
+            return Ok(same.id.clone());
+        }
+        if let Some(twin) = repo.and_then(|repo| find_repo(&known, repo)) {
+            let has_folder = !twin.path.eq_ignore_ascii_case(&placeholder(twin.repo.as_deref().unwrap_or_default()));
+            if has_folder && std::path::Path::new(&twin.path).exists() {
+                return Err(Error::user(format!(
+                    "That is another copy of {}, which is already connected from {}. Reading both would count everything twice.",
+                    twin.repo.as_deref().unwrap_or_default(),
+                    twin.path
+                )));
+            }
+            db.execute("UPDATE sources SET path=?2, reads='local' WHERE id=?1", params![twin.id, path])?;
+            return Ok(twin.id.clone());
         }
         let id = new_id("src");
         db.execute(
-            "INSERT INTO sources (id,kind,path,created_at) VALUES (?1,?2,?3,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-            params![id, kind, path],
+            "INSERT INTO sources (id,kind,path,repo,created_at) VALUES (?1,?2,?3,?4,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+            params![id, kind, path, repo],
         )?;
         Ok(id)
+    }
+
+    /// Adds a GitHub repository, or finds the source it already belongs to.
+    pub fn add_github_source(&self, product_id: &str, repo: &str) -> Result<String> {
+        if let Some(twin) = find_repo(&self.sources(product_id)?, repo) {
+            return Ok(twin.id.clone());
+        }
+        let id = new_id("src");
+        self.product_db(product_id)?.execute(
+            "INSERT INTO sources (id,kind,path,repo,reads,created_at) VALUES (?1,'git',?2,?3,'github',strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+            params![id, placeholder(repo), repo],
+        )?;
+        Ok(id)
+    }
+
+    /// Records which GitHub repository a folder belongs to. If that repository was
+    /// already connected on its own, the two stay apart rather than losing either.
+    pub fn link_source(&self, product_id: &str, id: &str, repo: &str) -> Result<()> {
+        if find_repo(&self.sources(product_id)?, repo).is_none() {
+            self.product_db(product_id)?.execute("UPDATE sources SET repo=?2, ref=NULL WHERE id=?1", params![id, repo])?;
+        }
+        Ok(())
+    }
+
+    /// The founder's choices about how a source is read.
+    pub fn set_source(&self, product_id: &str, id: &str, reads: &str, git_ref: Option<&str>, skip: &[String]) -> Result<()> {
+        let source = self.source(product_id, id)?;
+        let only_github = source.repo.as_deref().is_some_and(|repo| source.path == placeholder(repo));
+        if (reads == "github" && source.repo.is_none()) || (reads == "local" && only_github) {
+            return Err(Error::user("This source has only one copy to read."));
+        }
+        self.product_db(product_id)?.execute(
+            "UPDATE sources SET reads=?2, ref=?3, skip=?4 WHERE id=?1",
+            params![id, reads, git_ref, serde_json::to_string(skip)?],
+        )?;
+        Ok(())
     }
 
     /// Current truth: observations with the founder's corrections on top.
@@ -461,7 +538,7 @@ impl Store {
         Ok(Some(files.into_iter().collect()))
     }
 
-    pub fn begin_scan(&self, product_id: &str, source_id: &str, commit: Option<&str>, branch: Option<&str>, dirty: bool) -> Result<String> {
+    pub fn begin_scan(&self, product_id: &str, source: &Source, commit: Option<&str>, branch: Option<&str>, dirty: bool) -> Result<String> {
         let mut db = self.product_db(product_id)?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if tx.query_row("SELECT EXISTS(SELECT 1 FROM scans WHERE status='running')", [], |r| r.get(0))? {
@@ -469,9 +546,9 @@ impl Store {
         }
         let id = new_id("scn");
         tx.execute(
-            "INSERT INTO scans (id,source_id,status,commit_sha,branch,dirty,started_at)
-             VALUES (?1,?2,'running',?3,?4,?5,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-            params![id, source_id, commit, branch, dirty],
+            "INSERT INTO scans (id,source_id,status,reads,commit_sha,branch,dirty,started_at)
+             VALUES (?1,?2,'running',?3,?4,?5,?6,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+            params![id, source.id, source.reads, commit, branch, dirty],
         )?;
         tx.commit()?;
         Ok(id)

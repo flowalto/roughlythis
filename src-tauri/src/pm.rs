@@ -4,7 +4,8 @@
 use crate::agent::{Agent, Job, Progress, conform, is_action};
 use crate::error::{Error, Result};
 use crate::frames::{self, Frame};
-use crate::store::{CALLS, Investigation,Knowledge, Plan, PriorityDraft, ScanProposal, Source, Store, correctable_fields};
+use crate::repos::Repos;
+use crate::store::{CALLS, Investigation, Knowledge, Plan, PriorityDraft, ScanProposal, Source, Store, correctable_fields};
 use crate::{prompts, scan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 pub struct Pm<'a> {
     pub store: &'a Store,
     pub agent: &'a dyn Agent,
+    pub repos: &'a Repos,
     pub progress: Progress,
     pub cancel: CancellationToken,
 }
@@ -26,6 +28,35 @@ pub enum ScanOutcome {
     /// Nothing relevant changed, so no model call was made.
     Unchanged,
     Updated { changes: Vec<String>, affected: usize },
+}
+
+/// A temporary copy of a product's sources.
+struct Staged {
+    dir: tempfile::TempDir,
+    /// What the agent is told about each one.
+    notes: Vec<Value>,
+    /// What was read, in words the founder can check.
+    read: Vec<String>,
+}
+
+/// Names the copy that was read from the survey of that copy, never from settings,
+/// so a record cannot claim a commit that was not read.
+fn copy_read(source: &Source, survey: &scan::Survey) -> String {
+    let mut label = if source.reads == "github" {
+        format!("{} on GitHub", source.repo.as_deref().unwrap_or_default())
+    } else {
+        format!("{} on this computer", source.path)
+    };
+    if let Some(branch) = &survey.branch {
+        label += &format!(", {branch}");
+    }
+    if let Some(commit) = &survey.commit {
+        label += &format!(" at {}", &commit[..commit.len().min(7)]);
+    }
+    if survey.dirty {
+        label += ", with uncommitted changes";
+    }
+    label
 }
 
 /// What the conversation is pointed at.
@@ -196,17 +227,51 @@ impl Pm<'_> {
 
     /// Current source for activities that may need to check something. An
     /// unavailable folder is reported to the agent instead of failing the task.
-    async fn stage_sources(&self, product: &str) -> Result<(tempfile::TempDir, Vec<Value>)> {
-        let dir = self.stage()?;
-        let mut notes = vec![];
+    async fn stage_sources(&self, product: &str) -> Result<Staged> {
+        let mut staged = Staged { dir: self.stage()?, notes: vec![], read: vec![] };
         for (index, source) in self.store.sources(product)?.iter().enumerate() {
             let name = format!("source-{}", index + 1);
-            notes.push(match scan::survey(Path::new(&source.path), Some(&dir.path().join(&name))).await {
-                Ok(survey) => json!({"directory": name, "purpose": source.purpose, "gaps": survey.gaps}),
-                Err(e) => json!({"directory": null, "purpose": source.purpose, "gaps": [e.to_string()]}),
-            });
+            let survey = self.unless_cancelled(self.repos.read(source, Some(&staged.dir.path().join(&name)))).await?;
+            let mut note = json!({"directory": null, "purpose": source.purpose, "foldersTheFounderLeftOut": source.skip});
+            match survey {
+                Ok(survey) => {
+                    let copy = copy_read(source, &survey);
+                    note["directory"] = json!(name);
+                    note["copyRead"] = json!(copy);
+                    note["gaps"] = json!(survey.gaps);
+                    if source.repo.is_some() {
+                        note["differenceFromTheOtherCopy"] = self.difference(source).await?;
+                    }
+                    staged.read.push(copy);
+                }
+                Err(e) => note["gaps"] = json!([e.to_string()]),
+            }
+            staged.notes.push(note);
         }
-        Ok((dir, notes))
+        Ok(staged)
+    }
+
+    /// What the copy being read is missing, so advice is not quietly based on old code.
+    async fn difference(&self, source: &Source) -> Result<Value> {
+        let link = self.unless_cancelled(self.repos.compare(source, false)).await?;
+        let some = |files: &[String]| files.iter().take(60).cloned().collect::<Vec<_>>();
+        Ok(match (&link.local, &link.github) {
+            (Some(_), Some(_)) if link.unrelated => json!("The folder and the GitHub repository share no history."),
+            (Some(_), Some(_)) if link.problem.is_none() => json!({
+                "commitsOnlyOnGitHub": link.behind, "filesTheyTouch": some(&link.incoming),
+                "commitsOnlyOnThisComputer": link.ahead, "filesThoseTouch": some(&link.outgoing),
+                "uncommittedOnThisComputer": some(&link.uncommitted)
+            }),
+            (Some(_), _) => json!("Unknown: the two copies could not be compared just now."),
+            _ => Value::Null,
+        })
+    }
+
+    async fn unless_cancelled<T>(&self, work: impl Future<Output = T>) -> Result<T> {
+        tokio::select! {
+            done = work => Ok(done),
+            _ = self.cancel.cancelled() => Err(Error::Cancelled),
+        }
     }
 
     fn strategy(&self, product: &str) -> Result<Value> {
@@ -220,20 +285,15 @@ impl Pm<'_> {
     }
 
     pub async fn scan(&self, product: &str, source_id: &str) -> Result<ScanOutcome> {
-        let source: Source = self
-            .store
-            .sources(product)?
-            .into_iter()
-            .find(|s| s.id == source_id)
-            .ok_or_else(|| Error::user("That source is no longer connected."))?;
+        let source = self.store.source(product, source_id)?;
         (self.progress)("Checking files".into());
         let stage = self.stage()?;
-        let survey = scan::survey(Path::new(&source.path), Some(stage.path())).await?;
+        let survey = self.unless_cancelled(self.repos.read(&source, Some(stage.path()))).await??;
         let baseline = self.store.baseline(product, source_id)?;
         if baseline.as_ref() == Some(&survey.manifest) {
             return Ok(ScanOutcome::Unchanged);
         }
-        let scan_id = self.store.begin_scan(product, source_id, survey.commit.as_deref(), survey.branch.as_deref(), survey.dirty)?;
+        let scan_id = self.store.begin_scan(product, &source, survey.commit.as_deref(), survey.branch.as_deref(), survey.dirty)?;
         let result = self.scan_changes(product, &source, &scan_id, &survey, baseline.as_ref(), stage.path()).await;
         if let Err(e) = &result {
             let status = if matches!(e, Error::Cancelled) { "cancelled" } else { "failed" };
@@ -257,7 +317,10 @@ impl Pm<'_> {
         let known: Knowledge = self.store.observed_knowledge(product)?;
         let mut sections = vec![
             ("product", self.strategy(product)?),
-            ("source", json!({"purpose": source.purpose, "files": survey.manifest.keys().collect::<Vec<_>>()})),
+            (
+                "source",
+                json!({"purpose": source.purpose, "foldersTheFounderLeftOut": source.skip, "files": survey.manifest.keys().collect::<Vec<_>>()}),
+            ),
             ("existing-records", json!({"features": known.features, "screens": known.screens, "journeys": known.journeys})),
             ("founder-corrections", json!(known.corrections)),
         ];
@@ -286,13 +349,13 @@ impl Pm<'_> {
         let schema = object(json!({"priorities": list(object(json!({
             "title": text(), "beneficiary": text(), "test": text(), "tradeoff": text(), "rationale": text()
         })))}));
-        let (dir, sources) = self.stage_sources(product).await?;
+        let staged = self.stage_sources(product).await?;
         let prompt = self.compose(
             &["personality", "strategy"],
-            &[("product", self.strategy(product)?), ("product-records", json!(known)), ("sources", json!(sources))],
+            &[("product", self.strategy(product)?), ("product-records", json!(known)), ("sources", json!(staged.notes))],
             "Propose priorities. Your answer replaces everything in undecidedProposals, so repeat the ones still worth making.",
         )?;
-        let answer: Answer = self.ask(prompt, schema, Some(dir.path()), false, 10).await?;
+        let answer: Answer = self.ask(prompt, schema, Some(staged.dir.path()), false, 10).await?;
         self.store.propose_priorities(product, &answer.priorities)
     }
 
@@ -304,6 +367,7 @@ impl Pm<'_> {
         let watched = Pm {
             store: self.store,
             agent: self.agent,
+            repos: self.repos,
             cancel: self.cancel.clone(),
             progress: {
                 let (seen, onward) = (seen.clone(), self.progress.clone());
@@ -335,13 +399,13 @@ impl Pm<'_> {
         let roadmap: Vec<Value> =
             self.store.roadmap(product)?.iter().map(|r| json!({"title": r.title, "outcome": r.outcome, "lane": r.lane})).collect();
         let conversation = self.store.messages(product, idea_id)?;
-        let (dir, sources) = self.stage_sources(product).await?;
+        let staged = self.stage_sources(product).await?;
         let prompt = self.compose(
             &["personality", "ideas", "ux"],
             &[
                 ("product", self.strategy(product)?),
                 ("product-records", json!(self.store.knowledge(product)?)),
-                ("sources", json!(sources)),
+                ("sources", json!(staged.notes)),
                 ("idea", json!(idea)),
                 ("conversation-about-this-idea", json!(conversation.iter().map(|m| json!({"from": m.role, "text": m.content})).collect::<Vec<_>>())),
                 ("other-ideas", json!(others)),
@@ -349,9 +413,9 @@ impl Pm<'_> {
             ],
             "Investigate the idea and return your decision. A recommendation is settled if its status is accepted or rejected, or if it has a founderCall: the founder has decided. Do not return it again or argue for reversing it, and make the rest of your answer consistent with it. If new facts count against a settled decision, record them as a finding.",
         )?;
-        let found: Investigation = self.ask(prompt, investigation_schema(), Some(dir.path()), true, 15).await?;
+        let found: Investigation = self.ask(prompt, investigation_schema(), Some(staged.dir.path()), true, 15).await?;
         let activity = seen.lock().unwrap().clone();
-        self.store.finish_investigation(product, idea_id, revision, because, &activity, &found)
+        self.store.finish_investigation(product, idea_id, revision, because, &activity, &staged.read, &found)
     }
 
     pub async fn plan(&self, product: &str, item_id: &str) -> Result<()> {
@@ -366,19 +430,19 @@ impl Pm<'_> {
     async fn draft_plan(&self, product: &str, item_id: &str, revision: i64) -> Result<()> {
         let item = self.store.roadmap_item(product, item_id)?;
         let ideas = item.idea_ids.iter().map(|id| self.store.idea(product, id)).collect::<Result<Vec<_>>>()?;
-        let (dir, sources) = self.stage_sources(product).await?;
+        let staged = self.stage_sources(product).await?;
         let prompt = self.compose(
             &["personality", "roadmap", "handoff", "ux"],
             &[
                 ("product", self.strategy(product)?),
                 ("product-records", json!(self.store.knowledge(product)?)),
-                ("sources", json!(sources)),
+                ("sources", json!(staged.notes)),
                 ("roadmap-item", json!(item)),
                 ("ideas-behind-it", json!(ideas)),
             ],
             "Plan this roadmap item, covering only the recommendations listed in its recommendationIds. Confirm file paths in the source before naming them in the prompt, and write them relative to the repository, without the source-N directory.",
         )?;
-        let plan: Plan = self.ask(prompt, plan_schema(), Some(dir.path()), false, 15).await?;
+        let plan: Plan = self.ask(prompt, plan_schema(), Some(staged.dir.path()), false, 15).await?;
         self.store.save_plan(product, item_id, revision, &plan)
     }
 

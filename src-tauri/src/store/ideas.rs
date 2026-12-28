@@ -120,6 +120,8 @@ pub struct PastInvestigation {
     pub id: String,
     pub prompted_by: String,
     pub activity: Value,
+    /// The copy of each source that was read, and at which commit.
+    pub sources: Value,
     pub result: Value,
     pub finished_at: String,
 }
@@ -232,6 +234,7 @@ impl Store {
                     id: r.get("id")?,
                     prompted_by: r.get("prompted_by")?,
                     activity: json_col(r, "activity")?,
+                    sources: json_col(r, "sources")?,
                     result: json_col(r, "result")?,
                     finished_at: r.get("finished_at")?,
                 })
@@ -274,6 +277,7 @@ impl Store {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn finish_investigation(
         &self,
         product_id: &str,
@@ -281,6 +285,7 @@ impl Store {
         base_revision: i64,
         prompted_by: &str,
         activity: &[String],
+        sources: &[String],
         found: &Investigation,
     ) -> Result<()> {
         let mut db = self.product_db(product_id)?;
@@ -346,9 +351,16 @@ impl Store {
             ],
         )?;
         tx.execute(
-            "INSERT INTO investigations (id,idea_id,prompted_by,activity,result,finished_at)
-             VALUES (?1,?2,?3,?4,?5,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-            params![new_id("inv"), id, prompted_by, serde_json::to_string(activity)?, serde_json::to_string(found)?],
+            "INSERT INTO investigations (id,idea_id,prompted_by,activity,sources,result,finished_at)
+             VALUES (?1,?2,?3,?4,?5,?6,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+            params![
+                new_id("inv"),
+                id,
+                prompted_by,
+                serde_json::to_string(activity)?,
+                serde_json::to_string(sources)?,
+                serde_json::to_string(found)?
+            ],
         )?;
         log_decision(&tx, Decision {
             target: id,

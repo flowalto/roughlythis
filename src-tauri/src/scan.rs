@@ -9,7 +9,7 @@ use ignore::WalkBuilder;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const MAX_FILE: u64 = 512 * 1024;
 const MAX_FILES: usize = 6000;
@@ -61,9 +61,13 @@ pub fn is_git(root: &Path) -> bool {
     root.join(".git").exists()
 }
 
-/// Reads the permitted files under `root`. With `stage`, each file is copied from
-/// the same bytes that were fingerprinted, so the copy and manifest always agree.
-pub async fn survey(root: &Path, stage: Option<&Path>) -> Result<Survey> {
+/// Reads the permitted files under `root`, leaving out the folders in `skip`. With
+/// `stage`, each file is copied as it was read. Fingerprints ignore the difference
+/// between Windows and Unix line endings, so a checkout and a GitHub copy of the
+/// same commit have the same manifest.
+///
+/// Called through `Repos::read`, which knows where a source's files are.
+pub async fn survey(root: &Path, skip: &[String], stage: Option<&Path>) -> Result<Survey> {
     let root = root
         .canonicalize()
         .map_err(|_| Error::user(format!("{} is not available. The last scan is still shown.", root.display())))?;
@@ -74,18 +78,21 @@ pub async fn survey(root: &Path, stage: Option<&Path>) -> Result<Survey> {
         survey.dirty = git(&root, &["status", "--porcelain"]).await.is_some_and(|s| !s.is_empty());
     }
     let stage = stage.map(Path::to_path_buf);
-    tokio::task::spawn_blocking(move || walk(&root, stage.as_deref(), survey))
+    let skip = skip.iter().map(|folder| root.join(folder)).collect();
+    tokio::task::spawn_blocking(move || walk(&root, skip, stage.as_deref(), survey))
         .await
         .map_err(|e| Error::user(format!("Reading the folder failed: {e}")))?
 }
 
-fn walk(root: &Path, stage: Option<&Path>, mut survey: Survey) -> Result<Survey> {
+fn walk(root: &Path, skip: Vec<PathBuf>, stage: Option<&Path>, mut survey: Survey) -> Result<Survey> {
     let walker = WalkBuilder::new(root)
         .follow_links(false)
         .require_git(false)
-        .filter_entry(|entry| {
+        .filter_entry(move |entry| {
             let is_dir = entry.file_type().is_some_and(|t| t.is_dir());
-            entry.depth() == 0 || !is_dir || !SKIP_DIRS.contains(&entry.file_name().to_string_lossy().to_lowercase().as_str())
+            entry.depth() == 0
+                || !is_dir
+                || !(SKIP_DIRS.contains(&entry.file_name().to_string_lossy().to_lowercase().as_str()) || skip.iter().any(|s| s == entry.path()))
         })
         .build();
     let mut withheld = 0;
@@ -139,13 +146,23 @@ fn walk(root: &Path, stage: Option<&Path>, mut survey: Survey) -> Result<Survey>
             }
             std::fs::write(to, &bytes)?;
         }
-        let digest: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-        survey.manifest.insert(relative, digest);
+        survey.manifest.insert(relative, fingerprint(&bytes));
     }
     if withheld > 0 {
         survey.gaps.push(format!("{withheld} file(s) that may hold credentials or private data were not read."));
     }
     Ok(survey)
+}
+
+fn fingerprint(bytes: &[u8]) -> String {
+    let mut hash = Sha256::new();
+    let mut rest = bytes;
+    while let Some(at) = rest.windows(2).position(|pair| pair == b"\r\n") {
+        hash.update(&rest[..at]);
+        rest = &rest[at + 1..];
+    }
+    hash.update(rest);
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub fn diff(old: &Manifest, new: &Manifest) -> Diff {
@@ -171,7 +188,7 @@ pub fn diff(old: &Manifest, new: &Manifest) -> Diff {
 }
 
 /// Read-only git, with repository-configured programs switched off.
-async fn git(root: &Path, args: &[&str]) -> Option<String> {
+pub(crate) async fn git(root: &Path, args: &[&str]) -> Option<String> {
     let mut command = process::command("git");
     command.arg("-c").arg("core.fsmonitor=false").arg("-c").arg("core.hooksPath=").arg("--no-optional-locks");
     // canonicalize() yields a \\?\ path on Windows, which git does not accept.

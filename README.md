@@ -8,7 +8,7 @@ There are no Roughly This servers. Your data stays in SQLite on your computer. T
 
 Early. The first complete flow works on Windows: create a product, scan a local folder, approve strategy, correct what the scan got wrong, investigate an idea, see the evidence behind the advice, question or overrule it, plan it, copy a prompt, and rescan after the code changes.
 
-Not built yet: Dashboard, Research and document intake, the Architecture tab, GitHub sources, folder filters, automatic refresh, PM-initiated reviews, PM ranking, drag and drop, fresh conversations, comparing returned work with the plan, and a tested installer.
+Not built yet: Dashboard, Research and document intake, the Architecture tab, automatic refresh, PM-initiated reviews, PM ranking, drag and drop, fresh conversations, comparing returned work with the plan, and a tested installer.
 
 ## Run it
 
@@ -50,12 +50,21 @@ The tests run the whole flow against real SQLite, files and Git, with scripted a
 7. Choose **Add to Roadmap**, select a frame, ask for a change, then **Copy prompt**.
 8. Copy `fixtures/cedar-dns-linked/DomainDetail.tsx` over `src/pages/DomainDetail.tsx` in your copy and choose **Refresh** in Sources. The journey updates, and the idea and plan ask for another look.
 
+## Folders and GitHub
+
+Add a folder, a GitHub repository, or both. A checkout and its repository become one source whichever you add first. Sources shows how the two differ: commits only on one side, the files they touch and uncommitted work. The PM reads one copy, the folder unless you choose GitHub, and each investigation records which copy and commit it read.
+
+GitHub is read with the login your GitHub CLI already has. Public repositories work without one. Your checkout is never fetched into, pulled or changed: comparisons happen in a cache in the app's own data folder.
+
+Untick folders that are not your product, such as samples or test data. For this repository, that is `fixtures`.
+
 ## How it is put together
 
 | Path | Responsibility |
 | --- | --- |
 | `src/` | React interface |
 | `src-tauri/src/store/` | The only code that writes. One database per product. Observations, corrections and strategy are stored separately. |
+| `src-tauri/src/repos.rs` | Decides which copy of a source is read, and compares a folder with GitHub |
 | `src-tauri/src/scan.rs` | Finds permitted files, detects changes and stages a temporary copy for Claude to read |
 | `src-tauri/src/agent.rs` | The only code that knows about the Claude Code CLI |
 | `src-tauri/src/pm.rs` | Gathers context, asks for a structured answer and validates it |

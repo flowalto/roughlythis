@@ -302,6 +302,7 @@ function History({ past }: { past: PastInvestigation[] }) {
                   )}
                 </>
               )}
+              {p.sources.length > 0 && <Labelled label="The code it was given"><ul>{p.sources.map((s) => <li key={s} className="break-words">{s}</li>)}</ul></Labelled>}
               <Labelled label="What it looked at, as recorded by the app">
                 {p.activity.length ? <ol className="list-decimal space-y-0.5 pl-6 text-[13px]">{p.activity.map((a) => <li key={a} className="break-words">{a}</li>)}</ol> : "Nothing beyond what it was given."}
               </Labelled>

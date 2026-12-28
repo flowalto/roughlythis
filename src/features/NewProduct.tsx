@@ -1,10 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen } from "lucide-react";
+import { FolderOpen, GitBranch } from "lucide-react";
 import { useState } from "react";
 import { invoke, type Product } from "../api";
 import { useUi } from "../state";
 import { Area, Button, Notice } from "../ui";
+import { RepoPicker } from "./RepoPicker";
 
 export function NewProduct({ onClose, onCreated }: { onClose?: () => void; onCreated: () => void }) {
   const client = useQueryClient();
@@ -12,16 +13,19 @@ export function NewProduct({ onClose, onCreated }: { onClose?: () => void; onCre
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [folder, setFolder] = useState<string | null>(null);
+  const [repo, setRepo] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function create() {
     try {
       const product = await invoke<Product>("create_product", { name, description });
+      if (repo) await invoke("add_github_source", { product: product.id, repo });
       if (folder) await invoke("add_source", { product: product.id, path: folder });
       await client.invalidateQueries({ queryKey: ["products"] });
       setProduct(product.id);
       // Straight to what happens next: review the scan, or describe direction.
-      go(folder ? "sources" : "strategy");
+      go(folder || repo ? "sources" : "strategy");
       onCreated();
     } catch (e) {
       setError(String(e));
@@ -51,13 +55,19 @@ export function NewProduct({ onClose, onCreated }: { onClose?: () => void; onCre
           <Area rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
         </label>
         <div>
-          <Button onClick={async () => setFolder((await open({ directory: true })) ?? folder)}>
-            <FolderOpen size={15} /> {folder ? "Change folder" : "Add folder"}
-          </Button>
-          <p className="mt-1.5 break-all text-[13px] text-muted">{folder ?? "A Git checkout or ordinary folder on this computer. Your files are never modified."}</p>
+          <div className="flex gap-2">
+            <Button onClick={async () => setFolder((await open({ directory: true })) ?? folder)}>
+              <FolderOpen size={15} /> {folder ? "Change folder" : "Add folder"}
+            </Button>
+            <Button onClick={() => setPicking(true)}><GitBranch size={15} /> {repo ? "Change GitHub repository" : "Connect GitHub"}</Button>
+          </div>
+          {folder && <p className="mt-1.5 break-all text-[13px] text-muted">Folder: {folder}</p>}
+          {repo && <p className="mt-1.5 break-all text-[13px] text-muted">GitHub: {repo}</p>}
+          {!folder && !repo && <p className="mt-1.5 text-[13px] text-muted">Add either or both. A folder and its GitHub repository are linked automatically. Nothing in them is ever modified.</p>}
         </div>
+        {picking && <RepoPicker onCancel={() => setPicking(false)} onPick={(picked) => { setRepo(picked); setPicking(false); }} />}
         <div className="flex gap-2">
-          <Button primary type="submit" disabled={!name.trim()}>{folder ? "Create product" : "Start without sources"}</Button>
+          <Button primary type="submit" disabled={!name.trim()}>{folder || repo ? "Create product" : "Start without sources"}</Button>
           {onClose && <Button onClick={onClose}>Cancel</Button>}
         </div>
       </form>

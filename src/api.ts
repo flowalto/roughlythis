@@ -20,10 +20,21 @@ export type Journey = {
 };
 export type Knowledge = { overview: string; features: Feature[]; screens: Screen[]; journeys: Journey[]; corrections: Correction[] };
 export type Scan = {
-  id: string; status: "running" | "complete" | "failed" | "cancelled"; commitSha: string | null; branch: string | null; dirty: boolean;
+  id: string; status: "running" | "complete" | "failed" | "cancelled"; reads: Copy; commitSha: string | null; branch: string | null; dirty: boolean;
   gaps: string[]; changes: string[]; error: string | null; startedAt: string; finishedAt: string | null;
 };
-export type Source = { id: string; kind: "git" | "folder"; path: string; purpose: string; lastScan: Scan | null; baselineAt: string | null };
+/** Which copy of a source: the folder on this computer or the one on GitHub. */
+export type Copy = "local" | "github";
+export type Source = {
+  id: string; kind: "git" | "folder"; path: string; purpose: string; repo: string | null; gitRef: string | null; reads: Copy; skip: string[];
+  lastScan: Scan | null; baselineAt: string | null;
+};
+export type Tip = { branch: string | null; commit: string };
+export type Link = {
+  repo: string | null; local: Tip | null; github: Tip | null; branches: string[]; ahead: number; behind: number;
+  outgoing: string[]; incoming: string[]; uncommitted: string[]; unrelated: boolean; checkedAt: number | null; problem: string | null;
+};
+export type Account = { problem: string | null; repos: string[] };
 export type Survey = { manifest: Record<string, string>; commit: string | null; branch: string | null; dirty: boolean; gaps: string[] };
 export type ScanOutcome = { outcome: "unchanged" } | { outcome: "updated"; changes: string[]; affected: number };
 export type Call = "pursue" | "narrow" | "test" | "defer" | "decline";
@@ -45,7 +56,7 @@ export type Idea = Conclusion & {
   createdAt: string; investigatedAt: string | null; recommendations: Recommendation[];
 };
 export type PastInvestigation = {
-  id: string; promptedBy: string; activity: string[]; result: Conclusion & { recommendations: { title: string; call: Call }[] }; finishedAt: string;
+  id: string; promptedBy: string; activity: string[]; sources: string[]; result: Conclusion & { recommendations: { title: string; call: Call }[] }; finishedAt: string;
 };
 export type FrameElement =
   | { kind: "heading" | "text"; text: string }

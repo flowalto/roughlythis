@@ -5,6 +5,7 @@ pub mod frames;
 pub mod pm;
 mod process;
 pub mod prompts;
+pub mod repos;
 pub mod scan;
 pub mod store;
 
@@ -30,7 +31,8 @@ pub fn run() {
             let preferences = store.clone();
             let claude = agent::ClaudeCli::new(root.join("workdir"), move || preferences.preference("claude_path").ok().flatten());
             let investigations = tokio::sync::Semaphore::new(commands::MAX_INVESTIGATIONS);
-            app.manage(commands::App { store, claude, jobs: Mutex::new(HashMap::new()), investigations });
+            let repos = repos::Repos::new(root, repos::GITHUB);
+            app.manage(commands::App { store, claude, repos, jobs: Mutex::new(HashMap::new()), investigations });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -44,6 +46,10 @@ pub fn run() {
             commands::list_sources,
             commands::preview_source,
             commands::add_source,
+            commands::add_github_source,
+            commands::github_account,
+            commands::compare_source,
+            commands::set_source,
             commands::scan_source,
             commands::get_knowledge,
             commands::correct_record,

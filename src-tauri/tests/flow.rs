@@ -3,7 +3,8 @@
 
 use roughly_this_lib::agent::{Agent, Job, Pending, Progress};
 use roughly_this_lib::error::Error;
-use roughly_this_lib::pm::{Focus, Pm,ScanOutcome, Target};
+use roughly_this_lib::pm::{Focus, Pm, ScanOutcome, Target};
+use roughly_this_lib::repos::{self, Repos};
 use roughly_this_lib::store::{PriorityDraft, Store};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -39,6 +40,7 @@ struct Bench {
     _dir: tempfile::TempDir,
     data: PathBuf,
     repo: PathBuf,
+    repos: Repos,
     store: Store,
     agent: Scripted,
 }
@@ -72,10 +74,12 @@ impl Bench {
         git(&repo, &["init", "-q"]);
         git(&repo, &["add", "."]);
         git(&repo, &["commit", "-qm", "Cedar DNS"]);
-        Bench { store: Store::new(&data).unwrap(), _dir: dir, data, repo, agent: Scripted::default() }
+        // Stands in for GitHub, so nothing leaves the machine.
+        let repos = Repos::new(data.clone(), dir.path().join("hub").to_string_lossy());
+        Bench { store: Store::new(&data).unwrap(), _dir: dir, data, repo, repos, agent: Scripted::default() }
     }
     fn pm(&self) -> Pm<'_> {
-        Pm { store: &self.store, agent: &self.agent, progress: Arc::new(|_| {}), cancel: CancellationToken::new() }
+        Pm { store: &self.store, agent: &self.agent, repos: &self.repos, progress: Arc::new(|_| {}), cancel: CancellationToken::new() }
     }
     fn reopen(&mut self) {
         self.store = Store::new(&self.data).unwrap();
@@ -148,7 +152,7 @@ fn priority() -> PriorityDraft {
 async fn cedar_dns_flow() {
     let mut b = Bench::new();
     let product = b.store.create_product("Cedar DNS", "Domains without an IT department").unwrap().id;
-    let source = b.store.add_source(&product, "git", &b.repo.to_string_lossy()).unwrap();
+    let source = b.store.add_source(&product, "git", &b.repo.to_string_lossy(), None).unwrap();
 
     // 1. Scan. The agent is given a copy without credentials.
     b.agent.then(|job| {
@@ -243,13 +247,60 @@ async fn cedar_dns_flow() {
     let item = b.store.roadmap_item(&product, &item).unwrap();
     assert!(item.needs_review.is_some() && item.handoff.as_ref().unwrap().stale);
     assert_eq!(item.lane, "next", "a code change is not proof that it shipped");
+
+    // 9. The folder and its GitHub repository are one source, whichever came first.
+    let here = b.repo.to_string_lossy().to_string();
+    let hub = b.repo.with_file_name("hub").join("cedar/dns.git");
+    std::fs::create_dir_all(&hub).unwrap();
+    git(&hub, &["init", "-q", "--bare"]);
+    git(&b.repo, &["add", "."]);
+    git(&b.repo, &["commit", "-q", "--allow-empty", "-m", "Release"]);
+    git(&b.repo, &["push", "-q", &hub.to_string_lossy(), "HEAD"]);
+    git(&b.repo, &["remote", "add", "origin", "git@github.com:Cedar/DNS.git"]);
+    let linked = b.store.create_product("Linked", "").unwrap().id;
+    let id = b.store.add_github_source(&linked, "cedar/dns").unwrap();
+    assert_eq!(b.store.add_source(&linked, "git", &here, repos::detect(&b.repo).await.as_deref()).unwrap(), id);
+    assert_eq!(b.store.add_github_source(&linked, "Cedar/dns").unwrap(), id);
+    let choose = |reads: &str, skip: &[&str]| {
+        b.store.set_source(&linked, &id, reads, None, &skip.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
+        b.store.source(&linked, &id).unwrap()
+    };
+
+    // Same commit, same fingerprints, even if this checkout has Windows line endings.
+    let app = std::fs::read_to_string(b.repo.join("src/App.tsx")).unwrap().replace("\r\n", "\n");
+    std::fs::write(b.repo.join("src/App.tsx"), app.replace('\n', "\r\n")).unwrap();
+    let local = b.repos.read(&choose("local", &[]), None).await.unwrap();
+    let github = b.repos.read(&choose("github", &[]), None).await.unwrap();
+    assert_eq!((&local.manifest, &local.commit), (&github.manifest, &github.commit));
+    assert!(!github.manifest.contains_key(".env") && !github.manifest.contains_key("credentials.json"), "committed secrets are withheld too");
+    std::fs::write(b.repo.join("src/App.tsx"), app).unwrap();
+
+    // Each side moves on by itself.
+    let other = b.repo.with_file_name("other");
+    git(b.repo.parent().unwrap(), &["clone", "-q", &hub.to_string_lossy(), "other"]);
+    std::fs::write(other.join("docs/pricing.md"), "Now $29").unwrap();
+    git(&other, &["commit", "-qam", "New price"]);
+    git(&other, &["push", "-q", "origin", "HEAD"]);
+    std::fs::write(b.repo.join("src/local.ts"), "export {}").unwrap();
+    git(&b.repo, &["add", "src/local.ts"]);
+    git(&b.repo, &["commit", "-qm", "Not pushed"]);
+    std::fs::write(b.repo.join("src/draft.ts"), "export {}").unwrap();
+    let link = b.repos.compare(&choose("local", &[]), true).await;
+    assert_eq!((link.ahead, link.behind, link.problem), (1, 1, None));
+    assert_eq!((link.incoming, link.outgoing, link.uncommitted), (vec!["docs/pricing.md".into()], vec!["src/local.ts".into()], vec!["src/draft.ts".to_string()]));
+
+    // One copy is read, never a blend, and folders left out stay out.
+    let github = b.repos.read(&choose("github", &["server"]), None).await.unwrap();
+    assert_eq!(github.commit, link.github.map(|tip| tip.commit));
+    assert!(!github.manifest.contains_key("src/local.ts") && github.manifest.contains_key("docs/pricing.md"));
+    assert!(!github.manifest.keys().any(|path| path.starts_with("server/")));
 }
 
 #[tokio::test]
 async fn bad_scans_leave_the_last_good_state() {
     let b = Bench::new();
     let product = b.store.create_product("Cedar DNS", "").unwrap().id;
-    let source = b.store.add_source(&product, "git", &b.repo.to_string_lossy()).unwrap();
+    let source = b.store.add_source(&product, "git", &b.repo.to_string_lossy(), None).unwrap();
     b.agent.then(|_| first_scan());
     b.pm().scan(&product, &source).await.unwrap();
     let good = serde_json::to_value(b.store.knowledge(&product).unwrap()).unwrap();
@@ -274,11 +325,20 @@ async fn bad_scans_leave_the_last_good_state() {
     assert!(b.pm().scan(&product, &source).await.is_err());
     unchanged(&b);
 
-    // Cancelled while the agent was working.
-    b.agent.then(|_| nothing());
+    // Cancelled while the files were being read: the agent is never asked.
     let pm = b.pm();
-    pm.cancel.cancel();
+    let stop = pm.cancel.clone();
+    b.agent.then(move |_| {
+        stop.cancel();
+        nothing()
+    });
+    let early = b.pm();
+    early.cancel.cancel();
+    assert!(matches!(early.scan(&product, &source).await, Err(Error::Cancelled)));
+    assert_eq!(b.agent.pending(), 1);
+    // Cancelled while the agent was working.
     assert!(matches!(pm.scan(&product, &source).await, Err(Error::Cancelled)));
+    assert_eq!(b.agent.pending(), 0);
     unchanged(&b);
 
     // Retiring something whose files did not change is refused.
@@ -302,7 +362,7 @@ async fn bad_scans_leave_the_last_good_state() {
 async fn a_moved_file_changes_references_only() {
     let b = Bench::new();
     let product = b.store.create_product("Cedar DNS", "").unwrap().id;
-    let source = b.store.add_source(&product, "git", &b.repo.to_string_lossy()).unwrap();
+    let source = b.store.add_source(&product, "git", &b.repo.to_string_lossy(), None).unwrap();
     b.agent.then(|_| first_scan());
     b.pm().scan(&product, &source).await.unwrap();
     let feature = b.store.knowledge(&product).unwrap().features[1].clone();
@@ -380,7 +440,7 @@ async fn late_answers_cannot_overwrite_newer_decisions() {
 async fn undo_steps_back_one_correction() {
     let b = Bench::new();
     let product = b.store.create_product("Cedar DNS", "").unwrap().id;
-    let source = b.store.add_source(&product, "git", &b.repo.to_string_lossy()).unwrap();
+    let source = b.store.add_source(&product, "git", &b.repo.to_string_lossy(), None).unwrap();
     b.agent.then(|_| first_scan());
     b.pm().scan(&product, &source).await.unwrap();
     let id = b.store.knowledge(&product).unwrap().features[0].id.clone();

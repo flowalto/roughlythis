@@ -5,6 +5,7 @@ use crate::agent::{ClaudeCli, Connection};
 use crate::error::{Error, Result};
 use crate::pm::{Pm, ScanOutcome, Target};
 use crate::prompts::{self, Prompt};
+use crate::repos::{self, Repos};
 use crate::scan;
 use crate::store::*;
 use std::collections::HashMap;
@@ -18,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 pub struct App {
     pub store: Arc<Store>,
     pub claude: ClaudeCli,
+    pub repos: Repos,
     pub jobs: Mutex<HashMap<String, CancellationToken>>,
     /// Ideas can be dropped in by the dozen, and each investigation is a process of
     /// its own. Only these queue: chat, scans and plans never wait behind them.
@@ -44,7 +46,7 @@ impl App {
         let progress = Arc::new(move |step| {
             let _ = progress.send(step);
         });
-        (Pm { store: &self.store, agent: &self.claude, progress, cancel }, Running(self, job))
+        (Pm { store: &self.store, agent: &self.claude, repos: &self.repos, progress, cancel }, Running(self, job))
     }
 }
 
@@ -93,14 +95,45 @@ pub fn list_sources(app: S, product: String) -> Result<Vec<Source>> {
 
 /// What a scan would read and withhold, shown before anything is sent to Claude.
 #[tauri::command]
-pub async fn preview_source(path: String) -> Result<scan::Survey> {
-    scan::survey(Path::new(&path), None).await
+pub async fn preview_source(app: S<'_>, product: String, source: String) -> Result<scan::Survey> {
+    app.repos.read(&app.store.source(&product, &source)?, None).await
+}
+
+/// Adds a folder, joined to its GitHub repository if it has one.
+#[tauri::command]
+pub async fn add_source(app: S<'_>, product: String, path: String) -> Result<String> {
+    let folder = Path::new(&path);
+    let kind = if scan::is_git(folder) { "git" } else { "folder" };
+    app.store.add_source(&product, kind, &path, repos::detect(folder).await.as_deref())
 }
 
 #[tauri::command]
-pub fn add_source(app: S, product: String, path: String) -> Result<String> {
-    let kind = if scan::is_git(Path::new(&path)) { "git" } else { "folder" };
-    app.store.add_source(&product, kind, &path)
+pub fn add_github_source(app: S, product: String, repo: String) -> Result<String> {
+    let repo = repos::parse_repo(&repo).ok_or_else(|| Error::user("Enter a GitHub repository as owner/name, or paste its address."))?;
+    app.store.add_github_source(&product, &repo)
+}
+
+/// Whether the GitHub CLI is signed in, and the repositories it can see.
+#[tauri::command]
+pub async fn github_account() -> repos::Account {
+    repos::account().await
+}
+
+/// How a source's two copies compare. `now` asks GitHub even if it answered recently.
+#[tauri::command]
+pub async fn compare_source(app: S<'_>, product: String, source: String, now: bool) -> Result<repos::Link> {
+    let mut found = app.store.source(&product, &source)?;
+    // A checkout may have been added before it had a remote.
+    if let (None, Some(repo)) = (&found.repo, repos::detect(Path::new(&found.path)).await) {
+        app.store.link_source(&product, &source, &repo)?;
+        found = app.store.source(&product, &source)?;
+    }
+    Ok(app.repos.compare(&found, now).await)
+}
+
+#[tauri::command]
+pub fn set_source(app: S, product: String, id: String, reads: String, git_ref: Option<String>, skip: Vec<String>) -> Result<()> {
+    app.store.set_source(&product, &id, &reads, git_ref.as_deref(), &skip)
 }
 
 #[tauri::command]
