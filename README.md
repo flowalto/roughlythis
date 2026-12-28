@@ -8,7 +8,9 @@ There are no Roughly This servers. Your data stays in SQLite on your computer. T
 
 Early. The first complete flow works on Windows: create a product, scan a local folder, approve strategy, correct what the scan got wrong, investigate an idea, see the evidence behind the advice, question or overrule it, plan it, copy a prompt, and rescan after the code changes.
 
-Not built yet: Dashboard, Research and document intake, the Architecture tab, automatic refresh, PM-initiated reviews, PM ranking, drag and drop, fresh conversations, comparing returned work with the plan, and a tested installer.
+Not built yet: Dashboard, Research and document intake, the Architecture tab, automatic refresh, PM-initiated reviews, PM ranking, drag and drop, fresh conversations, comparing returned work with the plan, removing a source, and a tested installer.
+
+Known limit: ideas investigated at the same moment cannot see each other's advice, so they can still recommend the same work. Ideas investigated later can.
 
 ## Run it
 
