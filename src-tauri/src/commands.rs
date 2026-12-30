@@ -13,7 +13,6 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tauri::State;
 use tauri::ipc::Channel;
-use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 pub struct App {
@@ -21,12 +20,7 @@ pub struct App {
     pub claude: ClaudeCli,
     pub repos: Repos,
     pub jobs: Mutex<HashMap<String, CancellationToken>>,
-    /// Ideas can be dropped in by the dozen, and each investigation is a process of
-    /// its own. Only these queue: chat, scans and plans never wait behind them.
-    pub investigations: Semaphore,
 }
-
-pub const MAX_INVESTIGATIONS: usize = 3;
 
 type S<'a> = State<'a, App>;
 
@@ -167,68 +161,34 @@ pub fn list_ideas(app: S, product: String) -> Result<Vec<Idea>> {
 
 #[tauri::command]
 pub fn add_idea(app: S, product: String, original: String) -> Result<String> {
-    app.store.add_idea(&product, &original, "founder")
+    app.store.add_idea(&product, &original)
 }
 
 #[tauri::command]
-pub async fn investigate_idea(
-    app: S<'_>,
-    product: String,
-    id: String,
-    because: Option<String>,
-    job: String,
-    progress: Channel<String>,
-) -> Result<()> {
+pub fn move_idea(app: S, product: String, id: String, before: Option<String>) -> Result<()> {
+    app.store.move_idea(&product, &id, before.as_deref())
+}
+
+#[tauri::command]
+pub fn like_idea(app: S, product: String, id: String, liked: bool) -> Result<()> {
+    app.store.like_idea(&product, &id, liked)
+}
+
+#[tauri::command]
+pub fn set_idea_open(app: S, product: String, id: String, open: bool) -> Result<()> {
+    app.store.set_idea_open(&product, &id, open)
+}
+
+/// The PM judges the ideas, adds its own and lays out the plan.
+#[tauri::command]
+pub async fn review_product(app: S<'_>, product: String, because: String, job: String, progress: Channel<String>) -> Result<()> {
     let (pm, _running) = app.start(job, progress);
-    if app.investigations.available_permits() == 0 {
-        (pm.progress)("Waiting for other investigations to finish".into());
-    }
-    // Queued before the idea is marked as under way and before its time limit starts.
-    let _turn = tokio::select! {
-        turn = app.investigations.acquire() => turn.expect("the semaphore is never closed"),
-        _ = pm.cancel.cancelled() => return Err(Error::Cancelled),
-    };
-    pm.investigate(&product, &id, because.as_deref().unwrap_or_default()).await
+    pm.review(&product, &because).await
 }
 
 #[tauri::command]
-pub fn list_investigations(app: S, product: String, idea: String) -> Result<Vec<PastInvestigation>> {
-    app.store.investigations(&product, &idea)
-}
-
-#[tauri::command]
-pub fn override_recommendation(app: S, product: String, id: String, call: Option<String>, reason: String) -> Result<()> {
-    app.store.override_recommendation(&product, &id, call.as_deref(), &reason)
-}
-
-#[tauri::command]
-pub fn reopen_recommendation(app: S, product: String, id: String) -> Result<()> {
-    app.store.reopen_recommendation(&product, &id)
-}
-
-#[tauri::command]
-pub fn choose_option(app: S, product: String, idea: String, title: String, reason: String) -> Result<String> {
-    app.store.choose_option(&product, &idea, &title, &reason)
-}
-
-#[tauri::command]
-pub fn set_idea_problem(app: S, product: String, id: String, revision: i64, problem: String) -> Result<String> {
-    app.store.set_idea_problem(&product, &id, revision, &problem, "Edited directly")
-}
-
-#[tauri::command]
-pub fn move_idea(app: S, product: String, id: String, status: String, index: usize) -> Result<()> {
-    app.store.move_idea(&product, &id, &status, index)
-}
-
-#[tauri::command]
-pub fn reject_recommendation(app: S, product: String, id: String, reason: String) -> Result<()> {
-    app.store.reject_recommendation(&product, &id, &reason)
-}
-
-#[tauri::command]
-pub fn add_to_roadmap(app: S, product: String, recommendation: String) -> Result<String> {
-    app.store.add_to_roadmap(&product, &recommendation)
+pub fn get_board(app: S, product: String) -> Result<Board> {
+    app.store.board(&product)
 }
 
 #[tauri::command]
@@ -237,8 +197,18 @@ pub fn list_roadmap(app: S, product: String) -> Result<Vec<RoadmapItem>> {
 }
 
 #[tauri::command]
-pub fn move_roadmap_item(app: S, product: String, id: String, lane: String, index: usize) -> Result<()> {
-    app.store.move_roadmap_item(&product, &id, &lane, index)
+pub fn place(app: S, product: String, id: String, milestone: Option<i64>, before: Option<String>) -> Result<String> {
+    app.store.place(&product, &id, milestone, before.as_deref())
+}
+
+#[tauri::command]
+pub fn unpin(app: S, product: String, id: String) -> Result<()> {
+    app.store.unpin(&product, &id)
+}
+
+#[tauri::command]
+pub fn set_built(app: S, product: String, id: String, built: bool) -> Result<()> {
+    app.store.set_built(&product, &id, built)
 }
 
 #[tauri::command]
@@ -258,8 +228,8 @@ pub fn mark_copied(app: S, product: String, handoff: String, prompt: String) -> 
 }
 
 #[tauri::command]
-pub fn clear_review(app: S, product: String, record: String) -> Result<()> {
-    app.store.clear_review(&product, &record)
+pub fn clear_review(app: S, product: String, id: String) -> Result<()> {
+    app.store.clear_review(&product, &id)
 }
 
 #[tauri::command]

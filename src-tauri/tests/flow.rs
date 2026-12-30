@@ -3,9 +3,9 @@
 
 use roughly_this_lib::agent::{Agent, Job, Pending, Progress};
 use roughly_this_lib::error::Error;
-use roughly_this_lib::pm::{Focus, Pm, ScanOutcome, Target};
+use roughly_this_lib::pm::{Pm, ScanOutcome, Target};
 use roughly_this_lib::repos::{self, Repos};
-use roughly_this_lib::store::{PriorityDraft, Store};
+use roughly_this_lib::store::Store;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -124,30 +124,6 @@ fn first_scan() -> Value {
     })
 }
 
-fn frame(key: &str, label: &str, target: Value) -> Value {
-    json!({"key": key, "name": label, "kind": "proposed", "goal": "Reach the editor", "assumptions": [],
-           "elements": [{"kind": "heading", "text": label}, {"kind": "button", "label": "Manage DNS records", "primary": true, "target": target}]})
-}
-
-fn target(id: &str, frame_key: Option<&str>) -> Target {
-    let focus = frame_key.map(|key| Focus { kind: "frame".into(), key: key.into() });
-    Target { id: id.into(), label: "Selected".into(), focus }
-}
-
-fn recommend(title: &str, call: &str, priority: Value, records: Value) -> Value {
-    json!({"title": title, "call": call, "summary": "s", "rationale": "r", "ux": "u", "objection": "o", "displaces": "d",
-           "priorityId": priority, "reconsider": "c", "recordIds": records})
-}
-
-fn investigated(problem: &str, options: Value, recommendations: Value) -> Value {
-    json!({"title": "t", "problem": problem, "affected": "a", "existing": "e", "verdict": "v", "confidence": "medium", "confidenceReason": "c",
-           "findings": [], "assumptions": [], "options": options, "questions": [], "recommendations": recommendations})
-}
-
-fn priority() -> PriorityDraft {
-    serde_json::from_value(json!({"title": "Make routine DNS changes easy to find", "beneficiary": "Owners", "test": "Found without support", "tradeoff": "Expert tools come second"})).unwrap()
-}
-
 #[tokio::test]
 async fn cedar_dns_flow() {
     let mut b = Bench::new();
@@ -177,54 +153,17 @@ async fn cedar_dns_flow() {
     // 3. A correction in chat lands on the selected record and survives a restart.
     let editor = b.store.knowledge(&product).unwrap().screens.into_iter().find(|s| s.name == "DNS records").unwrap();
     b.agent.then(|_| json!({"reply": "Changed.", "corrections": [{"field": "audience", "value": "Owners who know what an MX record is"}]}));
-    b.pm().chat(&product, &target(&editor.id, None), "They know what an MX record is").await.unwrap();
+    let selected = Target { id: editor.id.clone(), label: "Selected".into(), focus: None };
+    b.pm().chat(&product, &selected, "They know what an MX record is").await.unwrap();
     b.reopen();
     let find = |b: &Bench| b.store.knowledge(&product).unwrap().screens.into_iter().find(|s| s.id == editor.id).unwrap();
     assert_eq!(find(&b).audience, "Owners who know what an MX record is");
 
-    // 4. Idea: saved verbatim, investigated against the existing editor.
-    let words = "Customers keep asking where to change an MX record.";
-    let idea = b.store.add_idea(&product, words, "founder").unwrap();
-    let (cited, approved) = (editor.id.clone(), proposed.id.clone());
-    b.agent.then(move |job| {
-        assert!(job.prompt.contains("Owners who know what an MX record is"), "corrections reach the investigation");
-        assert!(job.read_dir.as_ref().unwrap().join("source-1/src/App.tsx").exists());
-        let rec = |title: &str| recommend(title, "pursue", json!(approved), json!([cited]));
-        investigated("The editor exists but is buried", json!([]), json!([rec("Link the editor from domain details"), rec("Rename Zone files")]))
-    });
-    b.pm().investigate(&product, &idea, "").await.unwrap();
-    let found = b.store.idea(&product, &idea).unwrap();
-    assert_eq!((found.original.as_str(), found.status.as_str(), found.recommendations.len()), (words, "recommended", 2));
-
-    // 5. Roadmap: accept one, keep the other, revise one frame, get a fresh prompt.
-    let item = b.store.add_to_roadmap(&product, &found.recommendations[0].id).unwrap();
-    assert_eq!(b.store.add_to_roadmap(&product, &found.recommendations[0].id).unwrap(), item, "accepting twice is harmless");
-    assert_eq!(b.store.idea(&product, &idea).unwrap().recommendations[1].status, "open");
-    b.agent.then(|_| {
-        json!({"title": "Link the editor", "outcome": "o", "scope": "s", "exclusions": "e", "risks": "r", "successCheck": "c",
-               "stories": [{"story": "When...", "failurePath": "Draft kept"}],
-               "frames": [frame("details", "Domain details", json!("records")), frame("records", "DNS records", Value::Null)], "prompt": "First prompt"})
-    });
-    b.pm().plan(&product, &item).await.unwrap();
-    let before = b.store.roadmap_item(&product, &item).unwrap();
-    b.agent.then(|_| json!({"reply": "Moved.", "frames": [frame("details", "Domain details, link on top", json!("records"))], "prompt": "Second prompt"}));
-    b.pm().chat(&product, &target(&item, Some("details")), "Put it at the top").await.unwrap();
-    let after = b.store.roadmap_item(&product, &item).unwrap();
-    assert_ne!(before.frames[0], after.frames[0]);
-    assert_eq!(before.frames[1], after.frames[1], "unselected frame untouched");
-    let handoff = after.handoff.unwrap();
-    assert_eq!((handoff.prompt.as_str(), handoff.stale), ("Second prompt", false));
-    b.store.mark_copied(&product, &handoff.id, "Second prompt").unwrap();
-    assert_eq!(b.store.roadmap_item(&product, &item).unwrap().handoff.unwrap().id, handoff.id);
-    b.store.mark_copied(&product, &handoff.id, "Edited, then copied").unwrap();
-    let copied = b.store.roadmap_item(&product, &item).unwrap().handoff.unwrap();
-    assert_eq!((copied.prompt.as_str(), copied.stale, copied.copied_at.is_some()), ("Edited, then copied", false, true), "what was copied is what is kept and shown");
-
-    // 6a. Nothing changed: no model call (the script queue is empty) and no new records.
+    // 4a. Nothing changed: no model call (the script queue is empty) and no new records.
     assert_eq!(b.agent.pending(), 0);
     assert_eq!(b.pm().scan(&product, &source).await.unwrap(), ScanOutcome::Unchanged);
 
-    // 6b. The editor is now linked from domain details.
+    // 4b. The editor is now linked from domain details.
     std::fs::copy(fixtures().join("cedar-dns-linked/DomainDetail.tsx"), b.repo.join("src/pages/DomainDetail.tsx")).unwrap();
     let mail = b.store.knowledge(&product).unwrap().journeys.remove(0);
     let (editor_id, mail_id) = (editor.id.clone(), mail.id.clone());
@@ -246,13 +185,8 @@ async fn cedar_dns_flow() {
     assert!(known.journeys[0].steps[0].action.contains("Manage DNS records"));
     assert_eq!(find(&b).audience, "Owners who know what an MX record is", "correction outlives the rescan");
     assert_eq!(b.store.strategy(&product).unwrap().priorities[0].status, "approved");
-    let idea = b.store.idea(&product, &idea).unwrap();
-    assert!(idea.needs_review.is_some() && idea.recommendations.iter().all(|r| r.needs_review.is_some()));
-    let item = b.store.roadmap_item(&product, &item).unwrap();
-    assert!(item.needs_review.is_some() && item.handoff.as_ref().unwrap().stale);
-    assert_eq!(item.lane, "next", "a code change is not proof that it shipped");
 
-    // 9. The folder and its GitHub repository are one source, whichever came first.
+    // 5. The folder and its GitHub repository are one source, whichever came first.
     let here = b.repo.to_string_lossy().to_string();
     let hub = b.repo.with_file_name("hub").join("cedar/dns.git");
     std::fs::create_dir_all(&hub).unwrap();
@@ -380,75 +314,6 @@ async fn a_moved_file_changes_references_only() {
     assert_eq!(b.pm().scan(&product, &source).await.unwrap(), ScanOutcome::Updated { changes: vec![], affected: 0 });
     let now = b.store.knowledge(&product).unwrap().features[1].clone();
     assert_eq!((now.id, now.audience.as_str(), now.refs[0].path.as_str()), (feature.id, "Administrators", "src/pages/Records.tsx"));
-}
-
-#[tokio::test]
-async fn late_answers_cannot_overwrite_newer_decisions() {
-    let b = Bench::new();
-    let product = b.store.create_product("Cedar DNS", "").unwrap().id;
-    let other = b.store.create_product("Other", "").unwrap().id;
-    let idea = b.store.add_idea(&product, "Something is slow", "founder").unwrap();
-    let answer = || investigated("theirs", json!([]), json!([]));
-
-    // The founder rewords the problem while the agent is working.
-    let (data, p, i) = (b.data.clone(), product.clone(), idea.clone());
-    b.agent.then(move |_| {
-        let store = Store::new(data.join("../elsewhere")).unwrap(); // a second handle must not disturb the first
-        assert!(store.products().unwrap().is_empty());
-        let db = rusqlite::Connection::open(data.join("products").join(&p).join("product.db")).unwrap();
-        db.execute("UPDATE ideas SET problem='mine', revision=revision+1 WHERE id=?1", [&i]).unwrap();
-        answer()
-    });
-    assert!(b.pm().investigate(&product, &idea, "").await.is_err());
-    assert_eq!(b.store.idea(&product, &idea).unwrap().problem, "mine");
-
-    // A card dragged during the investigation stays where it was put.
-    let (data, p, i) = (b.data.clone(), product.clone(), idea.clone());
-    b.agent.then(move |_| {
-        let db = rusqlite::Connection::open(data.join("products").join(&p).join("product.db")).unwrap();
-        db.execute("UPDATE ideas SET status='parked' WHERE id=?1", [&i]).unwrap();
-        answer()
-    });
-    b.pm().investigate(&product, &idea, "").await.unwrap();
-    assert_eq!(b.store.idea(&product, &idea).unwrap().status, "parked");
-
-    // The founder overrules one call and picks an option the PM passed over. A second
-    // investigation replaces only what is undecided and cannot restate the rest.
-    let option = json!([{"title": "Do it by hand", "description": "d", "gains": "g", "costs": "c", "chosen": false, "why": "w"}]);
-    let recs = || json!([recommend("Measure first", "defer", Value::Null, json!([])), recommend("Undecided", "pursue", Value::Null, json!([]))]);
-    b.agent.then(move |_| investigated("theirs", option, recs()));
-    b.pm().investigate(&product, &idea, "").await.unwrap();
-    let first = b.store.idea(&product, &idea).unwrap().recommendations;
-    b.store.override_recommendation(&product, &first[0].id, Some("pursue"), "Customers are leaving").unwrap();
-    let chosen = b.store.choose_option(&product, &idea, "Do it by hand", "").unwrap();
-    b.agent.then(|job| {
-        assert!(job.prompt.contains("Customers are leaving"), "the PM is told what was decided and why");
-        investigated("theirs", json!([]), json!([recommend("measure FIRST", "decline", Value::Null, json!([])), recommend("New", "test", Value::Null, json!([]))]))
-    });
-    b.pm().investigate(&product, &idea, "Look again").await.unwrap();
-    let after = b.store.idea(&product, &idea).unwrap().recommendations;
-    let mut titles: Vec<_> = after.iter().map(|r| r.title.as_str()).collect();
-    titles.sort();
-    assert_eq!(titles, ["Do it by hand", "Measure first", "New"]);
-    let kept = after.iter().find(|r| r.id == first[0].id).unwrap();
-    assert_eq!((kept.call.as_str(), kept.founder_call.as_deref(), kept.founder_reason.as_str()), ("defer", Some("pursue"), "Customers are leaving"));
-    assert!(after.iter().any(|r| r.id == chosen && r.origin == "founder"));
-    let past = b.store.investigations(&product, &idea).unwrap();
-    assert_eq!((past.len(), past[0].prompted_by.as_str()), (3, "Look again"), "earlier thinking is kept");
-
-    // What was decided on one idea, and why, reaches the investigation of another.
-    let second = b.store.add_idea(&product, "Something related", "founder").unwrap();
-    b.agent.then(|job| {
-        assert!(job.prompt.contains("Customers are leaving") && job.prompt.contains("Measure first"));
-        investigated("related", json!([]), json!([]))
-    });
-    b.pm().investigate(&product, &second, "").await.unwrap();
-
-    // Products never see each other's records, and undo restores the earlier wording.
-    assert!(b.store.ideas(&other).unwrap().is_empty());
-    assert!(b.store.idea(&other, &idea).is_err());
-    b.store.add_priority(&product, &priority()).unwrap();
-    assert!(b.store.strategy(&other).unwrap().priorities.is_empty());
 }
 
 #[tokio::test]

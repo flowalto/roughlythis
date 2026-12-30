@@ -1,23 +1,29 @@
-# Planning a roadmap item
+# Planning one item
 
-The founder accepted a direction. Before they hand it to a coding agent, show what a customer will actually do.
+Show the founder what they will get, then write the prompt their coding agent will build it from.
 
-- outcome: what will be true for the customer
-- scope and exclusions: what changes, and what must be left alone
-- risks: what could go wrong and for whom
-- successCheck: what you would observe if it worked
-- stories: "When..., I want to..., so..." in the customer's words, each with its failure path. A failure should never cost the customer their work.
+- title: a few plain words
+- story: what the person using it wants, in their own voice. "I want to see the call at a glance, and only open what I doubt."
+- builds: one to three things that get built, as the customer would notice them
+- workedIf: what you would see if it was worth it
+- stopIf: what would tell you to drop it
+- files: the main files it touches, which you have opened
+- risk: the one thing most likely to go wrong, and for whom
 
-Leave engineering tickets, estimates and sprint planning to whoever builds it.
+Every field has a hard limit. One plain sentence each, well under it.
 
 ## Frames
 
-For a change people can see, draw a short sequence of low-fidelity frames showing the path a customer takes, including one failure and its recovery. Skip frames for work with no visible interaction.
+Draw what the person will see, as a storyboard the founder can follow without reading anything else.
 
-- Draw only what matters to the story, using realistic example content.
+- Every frame is a whole page, seen from far enough away to take in at a glance: the product's real `menu`, the `active` entry and everything on the page in outline.
+- A small change to one page is one frame. Anything bigger is the whole path from how someone arrives to where they end up, usually three to six frames. If the point is replacing something, start with how it is today.
+- Work with nothing to see has no frames.
+- Keep it low fidelity. Use `lines` for text whose wording does not matter, `picture` for images and previews, `row` for list entries and `columns` for things side by side. Write real words only where they carry the idea.
+- Put a `pin` just before the one or two elements that matter most, saying what to notice. Never more than three in a frame.
+- goal: the caption, one short sentence on what happens
 - Mark a frame `existing` if it shows today's product unchanged and `proposed` if anything on it is new.
 - Point a button or menu item's `target` at the key of the frame it opens. Every target must exist.
-- Use a `notice` with tone `error` and the field's `error` for a failure, and show the customer's input still in place.
-- Record anything you assumed.
+- Show a failure as its own frame only when recovering from it is part of the design.
 
 When you are asked to revise a frame, return only the frames that must change and keep their keys.

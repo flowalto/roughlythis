@@ -1,16 +1,15 @@
 //! The product manager's activities. Each one gathers the relevant records, asks
 //! the agent for one structured answer, checks it and hands it to the store.
 
-use crate::agent::{Agent, Job, Progress, conform, is_action};
+use crate::agent::{Agent, Job, Progress, misfits};
 use crate::error::{Error, Result};
 use crate::frames::{self, Frame};
 use crate::repos::Repos;
-use crate::store::{CALLS, Investigation, Knowledge, Plan, PriorityDraft, ScanProposal, Source, Store, correctable_fields};
+use crate::store::{Idea, Knowledge, MAX_MILESTONES, Plan, PriorityDraft, Review, ScanProposal, Source, Store, correctable_fields};
 use crate::{prompts, scan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -73,10 +72,9 @@ pub struct Target {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Focus {
-    /// "frame", "recommendation", "option" or "finding".
+    /// Only "frame" for now.
     pub kind: String,
-    /// Frame key, recommendation id, option title or the finding itself: whatever
-    /// identifies that part inside the record sent alongside.
+    /// The frame's key inside the item sent alongside.
     pub key: String,
 }
 
@@ -86,8 +84,6 @@ struct ChatAnswer {
     reply: String,
     #[serde(default)]
     corrections: Vec<FieldChange>,
-    #[serde(default)]
-    problem: Option<String>,
     #[serde(default)]
     reassess: bool,
     #[serde(default)]
@@ -147,34 +143,48 @@ fn scan_schema() -> Value {
     }))
 }
 
-fn investigation_schema() -> Value {
+/// Ideas one review answers. More than this and the answers get careless.
+const MAX_JUDGED: usize = 25;
+
+/// Text the founder reads at a glance. The limit is what keeps it that way.
+fn short(max: usize) -> Value {
+    json!({"type": "string", "minLength": 1, "maxLength": max})
+}
+
+fn few(items: Value, min: usize, max: usize) -> Value {
+    json!({"type": "array", "items": items, "minItems": min, "maxItems": max})
+}
+
+fn review_schema() -> Value {
     object(json!({
-        "title": text(), "problem": text(), "affected": text(), "existing": text(), "verdict": text(),
-        "confidence": {"enum": ["high", "medium", "low"]}, "confidenceReason": text(),
-        "findings": list(object(json!({
-            "question": text(), "finding": text(), "basis": {"enum": ["source", "founder", "document", "web", "inference"]},
-            "stance": {"enum": ["for", "against", "context"]}, "source": text()
+        "headline": short(100),
+        "ideas": list(object(json!({
+            "id": {"type": "string", "description": "the idea's id, or new_1, new_2 and so on for one you are adding"},
+            "title": short(60), "take": short(110),
+            "reasons": few(object(json!({"basis": {"enum": ["you", "code", "document", "web", "guess"]}, "text": short(110)})), 1, 3),
+            "against": short(110), "size": {"enum": ["quick", "evening", "weekend"]}, "recordIds": list(text())
         }))),
-        "assumptions": list(text()),
-        "options": list(object(json!({
-            "title": text(), "description": text(), "gains": text(), "costs": text(), "chosen": {"type": "boolean"}, "why": text()
-        }))),
-        "questions": list(text()),
-        "recommendations": list(object(json!({
-            "title": text(), "call": {"enum": CALLS},
-            "summary": text(), "rationale": text(), "ux": text(), "objection": text(), "displaces": text(),
-            "priorityId": nullable(), "reconsider": text(), "recordIds": list(text())
-        })))
+        "milestones": few(object(json!({
+            "title": short(40), "proof": short(90), "due": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+            "ideaIds": list(text()), "founderTasks": few(object(json!({"title": short(60), "note": short(110)})), 0, 2)
+        })), 1, MAX_MILESTONES)
     }))
 }
 
 fn plan_schema() -> Value {
     object(json!({
-        "title": text(), "outcome": text(), "scope": text(), "exclusions": text(), "risks": text(), "successCheck": text(),
-        "stories": list(object(json!({"story": text(), "failurePath": text()}))),
-        "frames": list(frames::schema()),
-        "prompt": {"type": "string", "description": "The complete Markdown prompt to hand to a coding agent"}
+        "title": short(60), "story": short(140), "builds": few(short(90), 1, 3), "workedIf": short(110), "stopIf": short(110),
+        "files": few(text(), 0, 4), "risk": short(130),
+        "frames": few(frames::schema(), 0, frames::MAX_FRAMES),
+        "prompt": {"type": "string", "minLength": 1, "description": "The complete Markdown prompt to hand to a coding agent"}
     }))
+}
+
+fn accept(problems: Vec<String>) -> Result<()> {
+    match problems.first() {
+        Some(first) => Err(Error::user(format!("The PM's answer could not be used, so nothing was changed. {first}"))),
+        None => Ok(()),
+    }
 }
 
 /// Material the agent reasons about, fenced so it cannot pass for instructions.
@@ -204,6 +214,12 @@ impl Pm<'_> {
     }
 
     async fn ask<T: for<'de> Deserialize<'de>>(&self, prompt: String, schema: Value, read_dir: Option<&Path>, web: bool, minutes: u64) -> Result<T> {
+        let answer = self.answer(prompt, &schema, read_dir, web, minutes).await?;
+        accept(misfits(&schema, &answer)?)?;
+        Ok(serde_json::from_value(answer)?)
+    }
+
+    async fn answer(&self, prompt: String, schema: &Value, read_dir: Option<&Path>, web: bool, minutes: u64) -> Result<Value> {
         let job = Job {
             prompt,
             schema: schema.clone(),
@@ -212,11 +228,52 @@ impl Pm<'_> {
             timeout: Duration::from_secs(minutes * 60),
         };
         let answer = self.agent.run(job, &self.progress, &self.cancel).await?;
-        if self.cancel.is_cancelled() {
-            return Err(Error::Cancelled);
+        if self.cancel.is_cancelled() { Err(Error::Cancelled) } else { Ok(answer) }
+    }
+
+    /// Like `ask`, for answers with rules a schema cannot hold. One that breaks them
+    /// goes back once with what is wrong. `check` is told when no try is left.
+    async fn ask_checked<T: for<'de> Deserialize<'de>>(
+        &self,
+        prompt: String,
+        schema: Value,
+        read_dir: &Path,
+        web: bool,
+        check: impl Fn(&T, bool) -> Vec<String>,
+    ) -> Result<T> {
+        let judge = |answer: &Value, last: bool| -> Result<std::result::Result<T, Vec<String>>> {
+            let mut wrong = misfits(&schema, answer)?;
+            if wrong.is_empty() {
+                let parsed = serde_json::from_value(answer.clone())?;
+                wrong = check(&parsed, last);
+                if wrong.is_empty() {
+                    return Ok(Ok(parsed));
+                }
+            }
+            Ok(Err(wrong))
+        };
+        let first = self.answer(prompt.clone(), &schema, Some(read_dir), web, 15).await?;
+        let wrong = match judge(&first, false)? {
+            Ok(good) => return Ok(good),
+            Err(wrong) => wrong,
+        };
+        (self.progress)("Correcting the answer".into());
+        let again = format!(
+            "{prompt}\n\n# Correct your answer\n\nYou already answered, and the answer could not be used. Return all of it again with these problems \
+             fixed and everything else unchanged. Do not read the source again.\n\n{}{}",
+            section("previous-answer", &first),
+            section("problems", &json!(wrong)),
+        );
+        let second = self.answer(again, &schema, Some(read_dir), false, 10).await?;
+        let wrong = match judge(&second, true)? {
+            Ok(good) => return Ok(good),
+            Err(wrong) => wrong,
+        };
+        // The correction may have broken an answer that was only incomplete.
+        if let Ok(good) = judge(&first, true)? {
+            return Ok(good);
         }
-        conform(&schema, &answer)?;
-        Ok(serde_json::from_value(answer)?)
+        Err(accept(wrong).unwrap_err())
     }
 
     fn stage(&self) -> Result<tempfile::TempDir> {
@@ -359,70 +416,64 @@ impl Pm<'_> {
         self.store.propose_priorities(product, &answer.priorities)
     }
 
-    /// `because` is what prompted another look, in the founder's words. It is kept
-    /// with the investigation.
-    pub async fn investigate(&self, product: &str, idea_id: &str, because: &str) -> Result<()> {
-        let revision = self.store.begin_investigation(product, idea_id)?;
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let watched = Pm {
-            store: self.store,
-            agent: self.agent,
-            repos: self.repos,
-            cancel: self.cancel.clone(),
-            progress: {
-                let (seen, onward) = (seen.clone(), self.progress.clone());
-                Arc::new(move |step: String| {
-                    let mut seen = seen.lock().unwrap();
-                    if is_action(&step) && !seen.contains(&step) {
-                        seen.push(step.clone());
-                    }
-                    onward(step);
-                })
-            },
-        };
-        let result = watched.investigation(product, idea_id, revision, because, &seen).await;
-        if let Err(e) = &result {
-            self.store.fail_investigation(product, idea_id, &e.to_string())?;
-        }
-        result
+    /// What the founder has said about a record, newest last.
+    fn said(&self, product: &str, about: &str) -> Result<Vec<String>> {
+        let messages = self.store.messages(product, about)?;
+        let mut said: Vec<String> = messages.into_iter().filter(|m| m.role == "user").map(|m| m.content).rev().take(10).collect();
+        said.reverse();
+        Ok(said)
     }
 
-    async fn investigation(&self, product: &str, idea_id: &str, revision: i64, because: &str, seen: &Mutex<Vec<String>>) -> Result<()> {
-        let idea = self.store.idea(product, idea_id)?;
-        let others: Vec<Value> = self
-            .store
-            .ideas(product)?
-            .iter()
-            .filter(|i| i.id != idea_id)
-            .map(|i| {
-                let recommended: Vec<Value> = i
-                    .recommendations
-                    .iter()
-                    .map(|r| json!({"title": r.title, "summary": r.summary, "call": r.call, "status": r.status, "founderCall": r.founder_call, "founderReason": r.founder_reason}))
-                    .collect();
-                json!({"title": i.title, "founderWrote": i.original, "verdict": i.verdict, "status": i.status, "recommendations": recommended})
-            })
-            .collect();
-        let roadmap: Vec<Value> =
-            self.store.roadmap(product)?.iter().map(|r| json!({"title": r.title, "outcome": r.outcome, "lane": r.lane})).collect();
-        let conversation = self.store.messages(product, idea_id)?;
+    /// Judges the ideas together, adds the PM's own and lays out the plan. `because`
+    /// is what prompted it: something the founder said, or what changed in the code.
+    pub async fn review(&self, product: &str, because: &str) -> Result<()> {
+        let ideas = self.store.ideas(product)?;
+        let (open, closed): (Vec<Idea>, Vec<Idea>) = ideas.into_iter().partition(|i| i.open && !i.built);
+        // The founder's, or placed by them: each needs an answer. The newest come first,
+        // then the ones they care about most. The rest wait for another review.
+        let mut asked: Vec<&Idea> = open.iter().filter(|i| i.is_founders() || i.pinned).collect();
+        asked.sort_by_key(|i| i.judged_at.is_some());
+        asked.truncate(MAX_JUDGED);
+        let asked: Vec<String> = asked.iter().map(|i| i.id.clone()).collect();
+
+        let items = self.store.roadmap(product)?;
+        let mut listed = vec![];
+        for i in &open {
+            let mut said = self.said(product, &i.id)?;
+            if let Some(item) = &i.item_id {
+                said.extend(self.said(product, item)?);
+            }
+            listed.push(json!({
+                "id": i.id, "from": if i.origin == "pm" { "you" } else { "founder" }, "title": i.title, "written": i.original,
+                "founderBacksIt": i.is_founders(), "founderSaid": said, "yourLastTake": i.take, "judgeThis": asked.contains(&i.id),
+                "founderPutItIn": if i.pinned { json!(i.milestone.map_or("not now".into(), |m| format!("milestone {}", m + 1))) } else { Value::Null }
+            }));
+        }
+        let set_aside: Vec<Value> = closed.iter().filter(|i| !i.open).map(|i| json!({"title": i.title, "written": i.original})).collect();
+        let done: Vec<Value> = items.iter().filter(|i| i.built_at.is_some()).map(|i| json!({"title": i.title, "on": i.built_at})).collect();
+        let their_tasks: Vec<&String> = items.iter().filter(|i| i.kind == "founder" && i.built_at.is_none()).map(|i| &i.title).collect();
+        let today = self.store.today(product)?;
+        let board = self.store.board(product)?;
         let staged = self.stage_sources(product).await?;
         let prompt = self.compose(
             &["personality", "ideas", "ux"],
             &[
+                ("today", json!(today)),
                 ("product", self.strategy(product)?),
                 ("product-records", json!(self.store.knowledge(product)?)),
                 ("sources", json!(staged.notes)),
-                ("idea", json!(idea)),
-                ("conversation-about-this-idea", json!(conversation.iter().map(|m| json!({"from": m.role, "text": m.content})).collect::<Vec<_>>())),
-                ("other-ideas", json!(others)),
-                ("roadmap", json!(roadmap)),
+                ("open-ideas", json!(listed)),
+                ("set-aside", json!(set_aside)),
+                ("done", json!(done)),
+                ("current-plan", json!({"headline": board.headline, "milestones": board.milestones, "founderTasks": their_tasks})),
+                ("founder-said-in-general", json!(self.said(product, product)?)),
+                ("why-now", json!(because)),
             ],
-            "Investigate the idea and return your decision. A recommendation is settled if its status is accepted or rejected, or if it has a founderCall: the founder has decided. Do not return it again or argue for reversing it, and make the rest of your answer consistent with it. If new facts count against a settled decision, record them as a finding.",
+            "Judge every idea marked judgeThis, add your own and lay out the plan. `open-ideas` is in the order the founder cares about. Keep what still holds from the current plan, so that it only moves for a reason.",
         )?;
-        let found: Investigation = self.ask(prompt, investigation_schema(), Some(staged.dir.path()), true, 15).await?;
-        let activity = seen.lock().unwrap().clone();
-        self.store.finish_investigation(product, idea_id, revision, because, &activity, &staged.read, &found)
+        let review: Review =
+            self.ask_checked(prompt, review_schema(), staged.dir.path(), true, |r: &Review, last| r.problems(&open, &asked, &today, last)).await?;
+        self.store.apply_review(product, &review, because)
     }
 
     pub async fn plan(&self, product: &str, item_id: &str) -> Result<()> {
@@ -436,7 +487,11 @@ impl Pm<'_> {
 
     async fn draft_plan(&self, product: &str, item_id: &str, revision: i64) -> Result<()> {
         let item = self.store.roadmap_item(product, item_id)?;
-        let ideas = item.idea_ids.iter().map(|id| self.store.idea(product, id)).collect::<Result<Vec<_>>>()?;
+        let idea = item.idea_id.as_deref().map(|id| self.store.idea(product, id)).transpose()?;
+        let mut said = self.said(product, item_id)?;
+        if let Some(idea) = &idea {
+            said.extend(self.said(product, &idea.id)?);
+        }
         let staged = self.stage_sources(product).await?;
         let prompt = self.compose(
             &["personality", "roadmap", "handoff", "ux"],
@@ -444,18 +499,23 @@ impl Pm<'_> {
                 ("product", self.strategy(product)?),
                 ("product-records", json!(self.store.knowledge(product)?)),
                 ("sources", json!(staged.notes)),
-                ("roadmap-item", json!(item)),
-                ("ideas-behind-it", json!(ideas)),
+                ("plan-item", json!(item)),
+                ("idea-behind-it", json!(idea)),
+                ("founder-said", json!(said)),
             ],
-            "Plan this roadmap item, covering only the recommendations listed in its recommendationIds. Confirm file paths in the source before naming them in the prompt, and write them relative to the repository, without the source-N directory.",
+            "Plan this item. Confirm file paths in the source before naming them, and write them relative to the repository, without the source-N directory.",
         )?;
-        let plan: Plan = self.ask(prompt, plan_schema(), Some(staged.dir.path()), false, 15).await?;
+        let plan: Plan = self
+            .ask_checked(prompt, plan_schema(), staged.dir.path(), false, |p: &Plan, _| {
+                frames::validate(&p.frames).err().map(|e| e.to_string()).into_iter().collect()
+            })
+            .await?;
         self.store.save_plan(product, item_id, revision, &plan)
     }
 
     /// Answers in the conversation and applies the edit it implies to the selected
-    /// record only. Returns true when what the founder said means an idea's
-    /// solutions should be reassessed.
+    /// record only. Returns true when what the founder said could change the PM's
+    /// judgement or the plan, which a review then works out.
     pub async fn chat(&self, product: &str, target: &Target, message: &str) -> Result<bool> {
         if message.trim().is_empty() {
             return Err(Error::user("Type a message first."));
@@ -471,25 +531,22 @@ impl Pm<'_> {
             ("conversation", json!(history.iter().rev().take(20).rev().map(|m| json!({"from": m.role, "text": m.content})).collect::<Vec<_>>())),
             ("selected", json!({"where": target.label, "focus": target.focus})),
         ];
-        let mut properties = json!({"reply": {"type": "string", "description": "Markdown. Short. Say what you changed, if anything."}});
+        let mut properties = json!({"reply": {"type": "string", "description": "Markdown. Two or three sentences unless they ask for more. Say what you changed, if anything."}});
         let mut files = vec!["personality"];
         let mut anchor = 0;
         let fields = correctable_fields(&target.id);
         let ask = match target.id.split('_').next() {
             Some("ide") => {
-                let idea = self.store.idea(product, &target.id)?;
-                anchor = idea.revision;
-                sections.push(("idea", json!(idea)));
+                sections.push(("idea", json!(self.store.idea(product, &target.id)?)));
                 sections.push(("product-records", json!(known)));
-                properties["problem"] = nullable();
                 properties["reassess"] = json!({"type": "boolean"});
-                files.push("ideas");
-                "Answer the founder. `focus`, if present, is the exact part of the idea they are pointing at: answer about that part. Explain your reasoning from the recorded findings, say plainly what you did not check, and concede a point that is right. If they are correcting how the problem is understood, put the corrected problem statement in `problem`; otherwise leave it null. Set `reassess` to true only if they gave a fact or constraint that could change a recommendation, and say you will look again. A question alone is not a reason to reassess."
+                "Answer the founder about this idea. Explain your reasoning from what is recorded, say plainly what you did not check, and concede a point that is right. Set `reassess` to true if they corrected how the idea is understood, disagreed with your call, or gave a fact, date or constraint that could change it, and say you are looking at the plan again. A question alone is not a reason to."
             }
             Some("rmp") => {
                 let item = self.store.roadmap_item(product, &target.id)?;
                 anchor = item.revision;
-                sections.push(("roadmap-item", json!(item)));
+                sections.push(("plan-item", json!(item)));
+                properties["reassess"] = json!({"type": "boolean", "description": "true only if they said something that changes what gets built when"});
                 properties["frames"] = list(frames::schema());
                 properties["prompt"] = json!({"type": ["string", "null"], "description": "The full handoff prompt, updated to match, if the frames changed"});
                 files.extend(["roadmap", "handoff", "ux"]);
@@ -511,7 +568,12 @@ impl Pm<'_> {
             }
             _ => {
                 sections.push(("product-records", json!(known)));
-                "Answer the founder's question about the product. Nothing is selected, so you cannot change a record from here. If they want something changed, tell them which record to select."
+                sections.push(("plan", json!({
+                    "board": self.store.board(product)?,
+                    "items": self.store.roadmap(product)?.iter().map(|i| json!({"title": i.title, "milestone": i.milestone.map(|m| m + 1), "done": i.built_at.is_some()})).collect::<Vec<_>>()
+                })));
+                properties["reassess"] = json!({"type": "boolean"});
+                "Answer the founder about the product or the plan. Set `reassess` to true if they want the plan changed, or gave a date, fact or constraint that could change it: you will then review the whole plan, so say what you expect to move. Nothing is selected, so for a mistake in how the product is described, tell them which record to select."
             }
         };
         sections.push(("founder-message", json!(message)));
@@ -519,15 +581,9 @@ impl Pm<'_> {
         let answer: ChatAnswer = self.ask(prompt, object(properties), None, false, 5).await?;
 
         let mut changes = vec![];
-        let mut reassess = answer.reassess;
         for c in answer.corrections {
             let made = self.store.correct(product, &target.id, &c.field, &c.value, message)?;
             changes.push(json!({"type": "correction", "correctionId": made.id, "field": made.field, "value": made.value, "observed": made.observed}));
-        }
-        if let Some(problem) = answer.problem.filter(|p| !p.trim().is_empty()) {
-            let before = self.store.set_idea_problem(product, &target.id, anchor, &problem, message)?;
-            changes.push(json!({"type": "problem", "before": before, "value": problem}));
-            reassess = true;
         }
         if !answer.frames.is_empty() {
             self.store.revise_frames(product, &target.id, anchor, &answer.frames, answer.prompt.as_deref(), message)?;
@@ -535,6 +591,6 @@ impl Pm<'_> {
         }
         let change = (!changes.is_empty()).then_some(Value::Array(changes));
         self.store.add_message(product, here, "pm", &answer.reply, change.as_ref())?;
-        Ok(reassess)
+        Ok(answer.reassess)
     }
 }

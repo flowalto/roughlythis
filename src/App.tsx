@@ -5,8 +5,8 @@ import { invoke, type Product } from "./api";
 import { Chat } from "./features/Chat";
 import { Ideas } from "./features/Ideas";
 import { NewProduct } from "./features/NewProduct";
+import { Plan } from "./features/Plan";
 import { ProductPages } from "./features/ProductPages";
-import { Roadmap } from "./features/Roadmap";
 import { Settings } from "./features/Settings";
 import { Sources } from "./features/Sources";
 import { StrategyPage } from "./features/StrategyPage";
@@ -15,7 +15,7 @@ import { Contained, Mark, Notice } from "./ui";
 
 const MENU: { view: View; label: string; icon: typeof Compass }[] = [
   { view: "ideas", label: "Ideas", icon: Lightbulb },
-  { view: "roadmap", label: "Roadmap", icon: MapIcon },
+  { view: "roadmap", label: "Plan", icon: MapIcon },
   { view: "product", label: "Product", icon: Package },
   { view: "strategy", label: "Strategy", icon: Compass },
   { view: "sources", label: "Sources", icon: FolderGit2 },
@@ -26,7 +26,7 @@ const PAGES: Record<Exclude<View, "settings">, (props: { product: string }) => R
   strategy: StrategyPage,
   product: ProductPages,
   ideas: Ideas,
-  roadmap: Roadmap,
+  roadmap: Plan,
   sources: Sources,
 };
 
@@ -58,7 +58,8 @@ function Workspace({ product, products, onAdd }: { product: string; products: Pr
   const { view, go, setProduct, chatOpen, toggleChat } = useUi();
   const action = useAction(product);
   const Page = view === "settings" ? null : PAGES[view];
-  const record = useUi((s) => s.open[s.view]);
+  // Ideas open in place, in their table.
+  const record = useUi((s) => (s.view === "ideas" ? null : s.open[s.view]));
   const main = useRef<HTMLElement>(null);
   // Every record opens at its top, not at the list's scroll position.
   useEffect(() => {

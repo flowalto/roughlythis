@@ -1,202 +1,150 @@
-import { Check, Circle, Loader2 } from "lucide-react";
-import { useState } from "react";
-import type { Call, Idea, Knowledge, Strategy } from "../api";
-import { useAction, useData, useJob, useStartJob, useUi } from "../state";
-import { Area, Badge, Button, Page } from "../ui";
-import { IdeaDetail } from "./IdeaDetail";
-
-export const CALLS: Record<Call, string> = { pursue: "Pursue", narrow: "Narrow", test: "Test first", defer: "Defer", decline: "Decline" };
-export const callTone = (call: Call) => (call === "pursue" || call === "narrow" ? "brand" : call === "test" ? "warn" : "plain");
-
-type Group = "waiting" | "investigating" | "inbox" | "decided" | "parked" | "rejected";
-const GROUPS: { group: Group; label: string }[] = [
-  { group: "waiting", label: "Waiting for you" },
-  { group: "investigating", label: "Investigating" },
-  { group: "inbox", label: "Not investigated" },
-  { group: "decided", label: "Decided" },
-  { group: "parked", label: "Parked" },
-  { group: "rejected", label: "Rejected" },
-];
-
-function groupOf(idea: Idea): Group {
-  if (idea.status !== "recommended") return idea.status;
-  const undecided = idea.recommendations.some((r) => r.status === "open" && !r.founderCall);
-  return undecided || idea.needsReview ? "waiting" : "decided";
-}
+import { ArrowDown, ArrowUp, GripVertical } from "lucide-react";
+import { Fragment, useState } from "react";
+import type { Board, Idea } from "../api";
+import { useAction, useData, useReview, useUi } from "../state";
+import { Button, Page } from "../ui";
+import { day, ReviewStatus, SIZES, Why } from "./Review";
 
 export function Ideas({ product }: { product: string }) {
   const ideas = useData<Idea[]>(product, "list_ideas").data;
-  const open = useUi((s) => s.open.ideas);
-  // Held here so that opening an idea and coming back keeps the filter.
-  const [filter, setFilter] = useState<Group | null>(null);
+  const review = useReview(product);
+  const { act } = useAction(product);
   if (!ideas) return null;
-  const idea = ideas.find((i) => i.id === open);
-  return idea ? <IdeaDetail key={idea.id} product={product} idea={idea} /> : <List product={product} ideas={ideas} filter={filter} setFilter={setFilter} />;
-}
-
-function List({ product, ideas, filter, setFilter }: { product: string; ideas: Idea[]; filter: Group | null; setFilter: (group: Group | null) => void }) {
-  const shown = filter ? ideas.filter((i) => groupOf(i) === filter) : ideas;
-  const tabs = GROUPS.map((g) => ({ ...g, count: ideas.filter((i) => groupOf(i) === g.group).length })).filter((g) => g.count > 0);
-
+  const open = ideas.filter((i) => i.open && !i.built);
+  const yours = open.filter((i) => i.origin === "founder" || i.liked);
+  const pms = open.filter((i) => i.origin === "pm" && !i.liked).sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
+  const aside = ideas.filter((i) => !i.open);
   return (
-    <Page title="Ideas" wide>
-      <Foundation product={product} />
+    <Page title="Ideas" wide actions={!review.running && open.length > 0 && <Button onClick={() => review.start("The founder asked for another look.")}>Look again</Button>}>
       <Entry product={product} />
-      {ideas.length > 0 && (
-        <>
-          <div className="mb-2 flex flex-wrap gap-1" role="group" aria-label="Filter ideas">
-            {[{ group: null, label: "All", count: ideas.length }, ...tabs].map((t) => (
-              <button
-                key={t.label}
-                type="button"
-                aria-pressed={filter === t.group}
-                onClick={() => setFilter(t.group)}
-                className={`rounded-md px-2.5 py-1 text-[13px] ${filter === t.group ? "bg-brand-soft font-semibold text-link" : "text-muted hover:bg-panel"}`}
-              >
-                {t.label} {t.count}
-              </button>
+      <ReviewStatus product={product} />
+      {yours.length > 0 && <Table product={product} title="Yours" hint="drag what you care about most to the top" ideas={yours} sortable />}
+      {pms.length > 0 && <Table product={product} title="The PM's" ideas={pms} />}
+      {aside.length > 0 && (
+        <details className="mt-8">
+          <summary className="cursor-pointer text-muted">Set aside ({aside.length})</summary>
+          <ul className="mt-2">
+            {aside.map((i) => (
+              <li key={i.id} className="flex items-center gap-3 border-t border-line py-2">
+                <span className="min-w-0 flex-1 truncate">{i.title}</span>
+                <Button onClick={() => act("set_idea_open", { id: i.id, open: true })}>Bring back</Button>
+              </li>
             ))}
-          </div>
-          <table className="w-full table-fixed border-t border-line text-left">
-            <thead className="text-[13px] text-muted">
-              <tr>
-                <th className="w-[33%] py-2 pr-4 font-medium">Idea</th>
-                <th className="py-2 pr-4 font-medium">What the PM thinks</th>
-                <th className="w-[19%] py-2 pr-4 font-medium">Your decision</th>
-                <th className="w-[11%] py-2 font-medium">Looked at</th>
-              </tr>
-            </thead>
-            <tbody>{shown.map((i) => <Row key={i.id} product={product} idea={i} />)}</tbody>
-          </table>
-        </>
+          </ul>
+        </details>
       )}
     </Page>
   );
 }
 
-function Row({ product, idea }: { product: string; idea: Idea }) {
-  const go = useUi((s) => s.go);
-  // A queued idea is not marked as under way yet, but its job already is.
-  const job = useJob(product, `idea:${idea.id}`);
-  const strategy = useData<Strategy>(product, "get_strategy").data;
-  const live = idea.recommendations.filter((r) => r.status !== "rejected");
-  const lead = live[0];
-  const priority = strategy?.priorities.find((p) => p.id === lead?.priorityId);
-  return (
-    <tr onClick={() => go("ideas", idea.id)} className="cursor-pointer border-t border-line align-top hover:bg-panel/60">
-      <td className="py-3 pr-4">
-        {/* Until the PM names it, the title is only a cut-off copy of what was typed. */}
-        <button type="button" className={`text-left font-semibold ${idea.verdict ? "" : "line-clamp-3"}`} onClick={() => go("ideas", idea.id)}>{idea.verdict ? idea.title : idea.original}</button>
-        {idea.verdict && idea.original !== idea.title &&<p className="mt-0.5 line-clamp-2 text-[13px] text-muted">{idea.original}</p>}
-      </td>
-      <td className="py-3 pr-4">
-        {job.running || idea.status === "investigating" ? (
-          <p className="flex items-start gap-2 text-link"><Loader2 size={14} className="mt-1 shrink-0 animate-spin" /><span className="line-clamp-2 min-w-0 break-words">{job.step || "Investigating"}</span></p>
-        ) : idea.verdict ? (
-          <>
-            <p className="line-clamp-3">{idea.verdict}</p>
-            <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[13px] text-muted">
-              {lead ? <Badge tone={callTone(lead.call)}>{CALLS[lead.call]}</Badge> : <Badge>No action</Badge>}
-              {live.length > 1 && <span>and {live.length - 1} more</span>}
-              {idea.confidence && <span>{idea.confidence} confidence</span>}
-              {priority && <span className="min-w-0 truncate" title={priority.title}>for “{priority.title}”</span>}
-            </p>
-          </>
-        ) : idea.error ? <Badge tone="error">Did not finish</Badge> : <span className="text-muted">Not looked at yet</span>}
-      </td>
-      <td className="py-3 pr-4"><Decision idea={idea} /></td>
-      <td className="py-3 text-[13px] text-muted">{idea.investigatedAt && new Date(idea.investigatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</td>
-    </tr>
-  );
-}
-
-function Decision({ idea }: { idea: Idea }) {
-  const count = (test: (r: Idea["recommendations"][number]) => boolean) => idea.recommendations.filter(test).length;
-  const planned = count((r) => r.status === "accepted");
-  const overruled = idea.recommendations.filter((r) => r.status === "open" && r.founderCall);
-  const waiting = count((r) => r.status === "open" && !r.founderCall);
-  const rejected = count((r) => r.status === "rejected");
-  return (
-    <div className="flex flex-col items-start gap-1">
-      {idea.needsReview && <Badge tone="warn">Product changed, look again</Badge>}
-      {planned > 0 && <Badge tone="brand">{planned > 1 ? `${planned} on roadmap` : "On roadmap"}</Badge>}
-      {overruled.map((r) => <Badge key={r.id} tone="brand">You said {CALLS[r.founderCall!].toLowerCase()}</Badge>)}
-      {rejected > 0 && <Badge>{rejected > 1 ? `${rejected} rejected` : "Rejected"}</Badge>}
-      {idea.status === "recommended" && waiting > 0 && <span className="text-[13px]">{waiting > 1 ? `${waiting} to decide` : "To decide"}</span>}
-    </div>
-  );
-}
-
 function Entry({ product }: { product: string }) {
   const { act } = useAction(product);
-  const start = useStartJob(product);
-  const setJob = useUi((s) => s.setJob);
+  const review = useReview(product);
   const [text, setText] = useState("");
-
-  async function save(investigate: boolean) {
-    const id = await act<string>("add_idea", { original: text });
-    if (!id) return; // the text stays in the box
+  async function add() {
+    if (!text.trim()) return;
+    if (!(await act<string>("add_idea", { original: text }))) return; // the text stays in the box
     setText("");
-    // Stays on the list: several ideas can be dropped in and left to run.
-    if (investigate) void start(`idea:${id}`, "investigate_idea", { id });
+    void review.start("The founder added an idea.");
   }
-
   return (
-    <form
-      className="mb-7 rounded-lg border border-line bg-white focus-within:border-link"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save(true);
-      }}
-    >
-      <Area
-        rows={3}
+    <form className="mb-5 flex gap-2.5" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+      <input
         aria-label="New idea"
-        placeholder="What are customers asking for, what is bothering you, or what are you wondering about?"
+        placeholder="Got an idea? Half-formed is fine"
         value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          setJob(`action:${product}`, null);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && text.trim()) void save(true);
-        }}
-        className="resize-none border-0 bg-transparent text-[15px] outline-none"
+        onChange={(e) => setText(e.target.value)}
+        className="min-w-0 flex-1 rounded-lg border border-line bg-white px-3.5 py-2.5"
       />
-      <div className="flex items-center justify-between gap-3 px-2.5 pb-2.5">
-        <p className="text-[13px] text-muted">The PM checks what already exists before recommending anything.</p>
-        <div className="flex gap-2">
-          <Button disabled={!text.trim()} onClick={() => save(false)}>Save for later</Button>
-          <Button primary type="submit" disabled={!text.trim()}>Investigate</Button>
-        </div>
-      </div>
+      <Button primary type="submit" disabled={!text.trim()}>Add</Button>
     </form>
   );
 }
 
-/** The least the PM needs to give advice worth having. Guides, never blocks. */
-function Foundation({ product }: { product: string }) {
-  const go = useUi((s) => s.go);
-  const strategy = useData<Strategy>(product, "get_strategy").data;
-  const known = useData<Knowledge>(product, "get_knowledge").data;
-  if (!strategy || !known) return null;
-  const steps = [
-    { done: known.features.length > 0 || !!strategy.description, label: "Show the PM your product", action: "Connect a folder", view: "sources" as const },
-    { done: strategy.priorities.some((p) => p.status === "approved"), label: "Approve at least one priority", action: "Set priorities", view: "strategy" as const },
-  ];
-  if (steps.every((s) => s.done)) return null;
+function Table({ product, title, hint, ideas, sortable }: { product: string; title: string; hint?: string; ideas: Idea[]; sortable?: boolean }) {
+  const board = useData<Board>(product, "get_board").data;
+  const { act } = useAction(product);
+  const { open, go } = useUi();
+  const [dragged, setDragged] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const move = (id: string, before: string | undefined) => act("move_idea", { id, before: before ?? null });
+  const drop = (onto: string) => {
+    if (dragged && dragged !== onto) {
+      // Dropping further down lands after the row, so it can also reach the end.
+      const at = (id: string) => ideas.findIndex((i) => i.id === id);
+      const down = at(dragged) < at(onto);
+      void move(dragged, down ? ideas[at(onto) + 1]?.id : onto);
+    }
+    setDragged(null);
+    setOver(null);
+  };
+
   return (
-    <section className="mb-5 rounded-lg bg-brand-soft px-4 py-3">
-      <h2 className="font-semibold">Advice will be generic until the PM knows a little more</h2>
-      <ul className="mt-2 space-y-1.5">
-        {steps.map((s) => (
-          <li key={s.view} className="flex items-center gap-2">
-            {s.done ? <Check size={15} className="text-link" /> : <Circle size={15} className="text-muted" />}
-            <span className={s.done ? "text-muted line-through" : ""}>{s.label}</span>
-            {!s.done && <button type="button" className="font-medium text-link underline" onClick={() => go(s.view)}>{s.action}</button>}
-          </li>
-        ))}
-      </ul>
+    <section className="mb-7">
+      <h2 className="mb-2 font-semibold">{title} {hint && <span className="text-[13px] font-normal text-muted">{hint}</span>}</h2>
+      <table className="w-full table-fixed border border-line bg-white text-left">
+        <colgroup><col className="w-20" /><col className="w-[25%]" /><col /><col className="w-24" /><col className="w-16" /><col className="w-28" /></colgroup>
+        <thead className="text-xs text-muted">
+          <tr><th className="p-0" />{["Idea", "PM's take", "Size", "Rank", "In the plan"].map((h) => <th key={h} className="px-3 py-1.5 font-medium">{h}</th>)}</tr>
+        </thead>
+        <tbody>
+          {ideas.map((i, n) => {
+            const shown = open.ideas === i.id;
+            const due = i.milestone !== null && board?.milestones[i.milestone]?.due;
+            const toggle = () => go("ideas", shown ? null : i.id);
+            return (
+              <Fragment key={i.id}>
+                <tr
+                  draggable={sortable}
+                  onDragStart={(e) => { e.dataTransfer.setData("text/plain", i.id); setDragged(i.id); }}
+                  onDragEnd={() => { setDragged(null); setOver(null); }}
+                  onDragOver={(e) => { if (dragged) { e.preventDefault(); setOver(i.id); } }}
+                  onDrop={(e) => { e.preventDefault(); drop(i.id); }}
+                  onClick={toggle}
+                  className={`cursor-pointer border-t align-top hover:bg-paper ${over === i.id && dragged !== i.id ? "border-t-2 border-brand" : "border-line"} ${dragged === i.id ? "opacity-40" : ""}`}
+                >
+                  <td className="py-2 pl-2" onClick={(e) => e.stopPropagation()}>
+                    {sortable ? (
+                      <span className="flex items-center text-muted">
+                        <GripVertical size={15} className="cursor-grab" aria-hidden="true" />
+                        <button type="button" aria-label={`Move ${i.title} up`} disabled={n === 0} onClick={() => move(i.id, ideas[n - 1].id)} className="p-1 hover:text-ink disabled:opacity-25"><ArrowUp size={13} /></button>
+                        <button type="button" aria-label={`Move ${i.title} down`} disabled={n === ideas.length - 1} onClick={() => move(i.id, ideas[n + 2]?.id)} className="p-1 hover:text-ink disabled:opacity-25"><ArrowDown size={13} /></button>
+                      </span>
+                    ) : <button type="button" onClick={() => act("like_idea", { id: i.id, liked: true })} className="pl-1 text-[13px] text-muted underline hover:text-ink">I like it</button>}
+                  </td>
+                  <td className="px-3 py-2"><button type="button" aria-expanded={shown} onClick={(e) => { e.stopPropagation(); toggle(); }} className="line-clamp-3 text-left font-semibold">{i.title}</button></td>
+                  <td className="px-3 py-2">{i.take ? <span className="line-clamp-6">{i.take}</span> : <span className="text-muted">Not looked at yet</span>}</td>
+                  <td className="px-3 py-2">{SIZES[i.size]}</td>
+                  <td className="px-3 py-2">{i.rank && <span className={`inline-block min-w-7 rounded-full px-1.5 text-center font-semibold ${i.rank <= 3 ? "bg-brand" : "bg-panel"}`}>{i.rank}</span>}</td>
+                  <td className="px-3 py-2">
+                    {i.itemId && due ? <button type="button" onClick={(e) => { e.stopPropagation(); go("roadmap", i.itemId); }} className="underline">By {day(due)}</button> : i.judgedAt && "Not now"}
+                  </td>
+                </tr>
+                {shown && <Detail product={product} idea={i} />}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
     </section>
+  );
+}
+
+function Detail({ product, idea: i }: { product: string; idea: Idea }) {
+  const { act } = useAction(product);
+  const ask = useUi((s) => s.ask);
+  return (
+    <tr className="bg-paper">
+      <td />
+      <td colSpan={5} className="space-y-3 px-3 pb-4 pt-2">
+        {i.original.trim() !== i.title && <p className="whitespace-pre-wrap text-muted">{i.origin === "pm" ? "" : "You wrote: "}{i.original}</p>}
+        <Why reasons={i.reasons} against={i.against} />
+        <div className="flex gap-2">
+          <Button onClick={() => ask({ id: i.id, label: `Ideas / ${i.title}`, focus: null })}>Push back</Button>
+          {i.origin === "pm" && i.liked && <Button onClick={() => act("like_idea", { id: i.id, liked: false })}>Hand back to the PM</Button>}
+          <Button onClick={() => act("set_idea_open", { id: i.id, open: false })}>Set aside</Button>
+        </div>
+      </td>
+    </tr>
   );
 }

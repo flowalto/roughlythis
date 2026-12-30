@@ -3,11 +3,13 @@
 
 mod ideas;
 mod knowledge;
+mod review;
 mod roadmap;
 mod strategy;
 
 pub use ideas::*;
 pub use knowledge::*;
+pub use review::*;
 pub use roadmap::*;
 pub use strategy::*;
 
@@ -18,7 +20,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const APP_MIGRATIONS: &[&str] = &[include_str!("app.sql")];
-const PRODUCT_MIGRATIONS: &[&str] = &[include_str!("product.sql"), include_str!("product_002.sql"), include_str!("product_003.sql")];
+const PRODUCT_MIGRATIONS: &[&str] =
+    &[include_str!("product.sql"), include_str!("product_002.sql"), include_str!("product_003.sql"), include_str!("product_004.sql")];
 
 pub struct Store {
     root: PathBuf,
@@ -143,7 +146,6 @@ impl Store {
             "UPDATE scans SET status='failed', error='Interrupted when the app closed', finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE status='running'",
             [],
         )?;
-        tx.execute("UPDATE ideas SET status='inbox', error='Investigation was interrupted when the app closed' WHERE status='investigating'", [])?;
         tx.execute("UPDATE roadmap_items SET plan_status='failed', error='Drafting was interrupted when the app closed' WHERE plan_status='drafting'", [])?;
         tx.commit()?;
         Ok(())

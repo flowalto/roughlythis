@@ -76,7 +76,7 @@ export function useStartJob(product: string) {
   return async <T,>(key: string, command: string, args: Record<string, unknown>): Promise<T | undefined> => {
       if (isRunning(useUi.getState().jobs[key])) return undefined;
       setJob(key, { step: "Starting" });
-      // Shows "investigating", the saved message and so on while the work runs.
+      // Shows "drafting", the saved message and so on while the work runs.
       const early = setTimeout(() => client.invalidateQueries({ queryKey: [product] }), 150);
       try {
         const result = await invokeJob<T>(command, key, { product, ...args }, (step) => {
@@ -91,6 +91,33 @@ export function useStartJob(product: string) {
         clearTimeout(early);
         await client.invalidateQueries({ queryKey: [product] });
       }
+  };
+}
+
+/** Why another review is wanted once the running one ends, by product. */
+const wanted = new Map<string, string[]>();
+
+/**
+ * The PM's look at everything. The only way to start one, and only one runs per
+ * product: what comes up meanwhile is gathered into a single review afterwards.
+ */
+export function useReview(product: string) {
+  const key = `review:${product}`;
+  const { run, ...job } = useJob(product, key);
+  return {
+    ...job,
+    start: async (because: string) => {
+      wanted.set(product, [...(wanted.get(product) ?? []), because]);
+      if (isRunning(useUi.getState().jobs[key])) return;
+      while (wanted.has(product)) {
+        const reasons = wanted.get(product)!;
+        wanted.delete(product);
+        const done = await run<null>("review_product", { because: reasons.filter(Boolean).join("\n") });
+        // Failed or cancelled: going again is up to the founder. What they wrote is
+        // saved with the product, so the next review still sees it.
+        if (done === undefined) wanted.delete(product);
+      }
+    },
   };
 }
 

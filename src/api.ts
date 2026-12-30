@@ -37,27 +37,15 @@ export type Link = {
 export type Account = { problem: string | null; repos: string[] };
 export type Survey = { manifest: Record<string, string>; commit: string | null; branch: string | null; dirty: boolean; gaps: string[] };
 export type ScanOutcome = { outcome: "unchanged" } | { outcome: "updated"; changes: string[]; affected: number };
-export type Call = "pursue" | "narrow" | "test" | "defer" | "decline";
-export type Recommendation = {
-  id: string; origin: "pm" | "founder"; title: string; call: Call; founderCall: Call | null; founderReason: string;
-  summary: string; rationale: string; ux: string; objection: string; displaces: string;
-  priorityId: string | null; reconsider: string; status: "open" | "accepted" | "rejected"; needsReview: string | null; recordIds: string[]; roadmapId: string | null;
+export type Reason = { basis: "you" | "code" | "document" | "web" | "guess"; text: string };
+export type Size = "" | "quick" | "evening" | "weekend";
+/** `rank` is the PM's order of worth. The list arrives in the founder's own order. */
+export type Idea = {
+  id: string; original: string; origin: "founder" | "pm"; liked: boolean; title: string; take: string; reasons: Reason[]; against: string; size: Size; rank: number | null;
+  open: boolean; judgedAt: string | null; itemId: string | null; milestone: number | null; pinned: boolean; built: boolean;
 };
-export type IdeaStatus = "inbox" | "investigating" | "recommended" | "parked" | "rejected";
-export type Finding = { question: string; finding: string; basis: "source" | "founder" | "document" | "web" | "inference" | "unstated"; stance: "for" | "against" | "context"; source: string };
-export type IdeaOption = { title: string; description: string; gains: string; costs: string; chosen?: boolean | null; why?: string };
-/** What an investigation concluded. Kept whole in the history. */
-export type Conclusion = {
-  title: string; problem: string; affected: string; existing: string; verdict: string; confidence: "high" | "medium" | "low" | ""; confidenceReason: string;
-  findings: Finding[]; assumptions: string[]; options: IdeaOption[]; questions: string[];
-};
-export type Idea = Conclusion & {
-  id: string; original: string; origin: "founder" | "pm"; status: IdeaStatus; needsReview: string | null; error: string | null; revision: number;
-  createdAt: string; investigatedAt: string | null; recommendations: Recommendation[];
-};
-export type PastInvestigation = {
-  id: string; promptedBy: string; activity: string[]; sources: string[]; result: Conclusion & { recommendations: { title: string; call: Call }[] }; finishedAt: string;
-};
+export type Milestone = { position: number; title: string; proof: string; due: string };
+export type Board = { headline: string; reviewedAt: string | null; milestones: Milestone[] };
 export type FrameElement =
   | { kind: "heading" | "text"; text: string }
   | { kind: "notice"; tone: string; text: string }
@@ -65,22 +53,27 @@ export type FrameElement =
   | { kind: "table"; columns: string[]; rows: string[][] }
   | { kind: "button"; label: string; primary: boolean; target: string | null }
   | { kind: "menu"; label: string; items: { label: string; target: string | null }[] }
+  | { kind: "row"; label: string; value: string }
+  | { kind: "lines"; count: number }
+  | { kind: "picture"; label: string }
+  | { kind: "pin"; text: string }
+  | { kind: "columns"; columns: { title: string; children: FrameElement[] }[] }
   | { kind: "group" | "dialog"; title: string; children: FrameElement[] };
-export type Frame = { key: string; name: string; kind: "existing" | "proposed"; goal: string; elements: FrameElement[]; assumptions: string[] };
-export type Lane = "now" | "next" | "later" | "done";
+export type Frame = { key: string; name: string; kind: "existing" | "proposed"; goal: string; menu: string[]; active: string | null; elements: FrameElement[]; assumptions: string[] };
 export type RoadmapItem = {
-  id: string; title: string; outcome: string; scope: string; exclusions: string; risks: string; successCheck: string; lane: Lane;
+  id: string; kind: "build" | "founder"; ideaId: string | null; title: string; note: string; size: Size; milestone: number | null; pinned: boolean; builtAt: string | null;
+  story: string; builds: string[]; workedIf: string; stopIf: string; files: string[]; risk: string;
   planStatus: "none" | "drafting" | "ready" | "failed"; needsReview: string | null; error: string | null; revision: number;
-  stories: { story: string; failurePath: string }[]; frames: Frame[];
-  handoff: { id: string; prompt: string; copiedAt: string | null; stale: boolean } | null; ideaIds: string[];
+  frames: Frame[]; handoff: { id: string; prompt: string; copiedAt: string | null; stale: boolean } | null;
 };
 export type Change =
   | { type: "correction"; correctionId: string; field: string; value: string; observed: string }
+  // From before the PM judged ideas together. Still in old conversations.
   | { type: "problem"; before: string; value: string }
   | { type: "frames"; keys: string[] };
 export type Message = { id: string; targetId: string; targetLabel: string; role: "user" | "pm"; content: string; change: Change[] | null; createdAt: string };
 /** `focus` is the one part of the record being asked about. */
-export type Focus = { kind: "frame" | "recommendation" | "option" | "finding"; key: string };
+export type Focus = { kind: "frame"; key: string };
 export type Target = { id: string; label: string; focus: Focus | null };
 export type Connection = { path: string | null; version: string | null; loggedIn: boolean; method: string | null; plan: string | null; notice: string | null };
 export type Prompt = { name: string; text: string; overridden: boolean };

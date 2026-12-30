@@ -30,9 +30,8 @@ pub fn run() {
             let _ = std::fs::remove_dir_all(root.join("staging"));
             let preferences = store.clone();
             let claude = agent::ClaudeCli::new(root.join("workdir"), move || preferences.preference("claude_path").ok().flatten());
-            let investigations = tokio::sync::Semaphore::new(commands::MAX_INVESTIGATIONS);
             let repos = repos::Repos::new(root, repos::GITHUB);
-            app.manage(commands::App { store, claude, repos, jobs: Mutex::new(HashMap::new()), investigations });
+            app.manage(commands::App { store, claude, repos, jobs: Mutex::new(HashMap::new()) });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -56,17 +55,15 @@ pub fn run() {
             commands::undo_correction,
             commands::list_ideas,
             commands::add_idea,
-            commands::investigate_idea,
-            commands::list_investigations,
-            commands::override_recommendation,
-            commands::reopen_recommendation,
-            commands::choose_option,
-            commands::set_idea_problem,
             commands::move_idea,
-            commands::reject_recommendation,
-            commands::add_to_roadmap,
+            commands::like_idea,
+            commands::set_idea_open,
+            commands::review_product,
+            commands::get_board,
             commands::list_roadmap,
-            commands::move_roadmap_item,
+            commands::place,
+            commands::unpin,
+            commands::set_built,
             commands::plan_roadmap_item,
             commands::edit_prompt,
             commands::mark_copied,

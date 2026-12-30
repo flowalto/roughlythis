@@ -884,24 +884,16 @@ impl Store {
     }
 }
 
-/// Marks what rests on changed records for another look. Never changes a status:
-/// a code change is not proof that anything shipped.
+/// Marks drafted plans that rest on changed records for another look. Ideas need no
+/// mark: the PM judges them again. Never marks anything built, because a code
+/// change is not proof that it shipped.
 fn flag_dependents(tx: &Transaction<'_>, records: &BTreeSet<String>, why: &str) -> Result<()> {
     for id in records {
         tx.execute(
-            "UPDATE recommendations SET needs_review=?2 WHERE status IN ('open','accepted')
-               AND id IN (SELECT recommendation_id FROM recommendation_records WHERE record_id=?1)",
+            "UPDATE roadmap_items SET needs_review=?2 WHERE built_at IS NULL AND plan_status='ready'
+               AND idea_id IN (SELECT idea_id FROM idea_records WHERE record_id=?1)",
             [id.as_str(), why],
         )?;
     }
-    tx.execute(
-        "UPDATE ideas SET needs_review=?1 WHERE id IN (SELECT idea_id FROM recommendations WHERE needs_review=?1)",
-        [why],
-    )?;
-    tx.execute(
-        "UPDATE roadmap_items SET needs_review=?1 WHERE lane<>'done' AND id IN
-           (SELECT rr.roadmap_id FROM roadmap_recommendations rr JOIN recommendations r ON r.id=rr.recommendation_id WHERE r.needs_review=?1)",
-        [why],
-    )?;
     Ok(())
 }

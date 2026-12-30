@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, GitBranch, RefreshCw } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { type Copy, invoke, type Link, type ScanOutcome, type Source, type Survey, type Tip } from "../api";
-import { useAction, useData, useJob, useUi } from "../state";
+import { useAction, useData, useJob, useReview, useUi } from "../state";
 import { Badge, Button, JobStatus, Notice, Page, Section } from "../ui";
 import { RepoPicker } from "./RepoPicker";
 
@@ -59,6 +59,7 @@ function AddFolder({ product, children }: { product: string; children: ReactNode
 
 function SourceCard({ product, source }: { product: string; source: Source }) {
   const job = useJob(product, `scan:${product}`);
+  const review = useReview(product);
   const go = useUi((s) => s.go);
   const [unchanged, setUnchanged] = useState(false);
   const first = !source.baselineAt;
@@ -69,6 +70,8 @@ function SourceCard({ product, source }: { product: string; source: Source }) {
     setUnchanged(false);
     const result = await job.run<ScanOutcome>("scan_source", { source: source.id });
     setUnchanged(result?.outcome === "unchanged");
+    // The first scan is followed by the first review, which starts itself.
+    if (!first && result?.outcome === "updated" && result.changes.length) void review.start(`The code changed:\n${result.changes.join("\n")}`);
   }
 
   return (
@@ -98,7 +101,7 @@ function SourceCard({ product, source }: { product: string; source: Source }) {
       {scan?.status === "complete" && (
         <>
           {scan.changes.length > 0 && (
-            <Section title="What changed" aside={<button type="button" className="text-[13px] text-link underline" onClick={() => go("ideas")}>See affected ideas</button>}>
+            <Section title="What changed" aside={<button type="button" className="text-[13px] text-link underline" onClick={() => go("roadmap")}>See the plan</button>}>
               <ul className="list-disc space-y-1 pl-5">{scan.changes.map((c) => <li key={c}>{c}</li>)}</ul>
             </Section>
           )}

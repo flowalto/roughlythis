@@ -1,17 +1,9 @@
-use super::{Decision, Store, log_decision, new_id, rows};
+use super::{Decision, Store, json_col, log_decision, new_id, rows};
 use crate::error::{Error, Result};
 use crate::frames::{self, Frame};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
-
-const LANES: &[&str] = &["now", "next", "later", "done"];
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Story {
-    pub story: String,
-    pub failure_path: String,
-}
+use serde_json::Value;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,71 +20,73 @@ pub struct Handoff {
 #[serde(rename_all = "camelCase")]
 pub struct RoadmapItem {
     pub id: String,
+    /// `build` for the coding agent, `founder` for something only the founder can do.
+    pub kind: String,
+    pub idea_id: Option<String>,
     pub title: String,
-    pub outcome: String,
-    pub scope: String,
-    pub exclusions: String,
-    pub risks: String,
-    pub success_check: String,
-    pub lane: String,
-    pub position: i64,
+    pub note: String,
+    pub size: String,
+    pub milestone: Option<i64>,
+    pub pinned: bool,
+    pub built_at: Option<String>,
+    pub story: String,
+    pub builds: Value,
+    pub worked_if: String,
+    pub stop_if: String,
+    pub files: Value,
+    pub risk: String,
     pub plan_status: String,
     pub needs_review: Option<String>,
     pub error: Option<String>,
     pub revision: i64,
-    pub stories: Vec<Story>,
     pub frames: Vec<Frame>,
     pub handoff: Option<Handoff>,
-    pub recommendation_ids: Vec<String>,
-    pub idea_ids: Vec<String>,
 }
 
-/// The PM's draft. Edits reuse it so there is one validated way to write a plan.
+/// The PM's draft of one item.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     pub title: String,
-    pub outcome: String,
-    pub scope: String,
-    pub exclusions: String,
-    pub risks: String,
-    pub success_check: String,
-    pub stories: Vec<Story>,
+    pub story: String,
+    pub builds: Vec<String>,
+    pub worked_if: String,
+    pub stop_if: String,
+    pub files: Vec<String>,
+    pub risk: String,
     pub frames: Vec<Frame>,
     pub prompt: String,
 }
 
 fn load(db: &Connection, clause: &str, args: impl rusqlite::Params) -> Result<Vec<RoadmapItem>> {
-    let mut found = rows(db, &format!("SELECT * FROM roadmap_items {clause}"), args, |r| {
+    let sql = format!("SELECT m.*, COALESCE(i.size,'') AS size FROM roadmap_items m LEFT JOIN ideas i ON i.id=m.idea_id {clause}");
+    let mut found = rows(db, &sql, args, |r| {
         Ok(RoadmapItem {
             id: r.get("id")?,
+            kind: r.get("kind")?,
+            idea_id: r.get("idea_id")?,
             title: r.get("title")?,
-            outcome: r.get("outcome")?,
-            scope: r.get("scope")?,
-            exclusions: r.get("exclusions")?,
-            risks: r.get("risks")?,
-            success_check: r.get("success_check")?,
-            lane: r.get("lane")?,
-            position: r.get("position")?,
+            note: r.get("note")?,
+            size: r.get("size")?,
+            milestone: r.get("milestone")?,
+            pinned: r.get("pinned")?,
+            built_at: r.get("built_at")?,
+            story: r.get("story")?,
+            builds: json_col(r, "builds")?,
+            worked_if: r.get("worked_if")?,
+            stop_if: r.get("stop_if")?,
+            files: json_col(r, "files")?,
+            risk: r.get("risks")?,
             plan_status: r.get("plan_status")?,
             needs_review: r.get("needs_review")?,
             error: r.get("error")?,
             revision: r.get("revision")?,
-            stories: vec![],
             frames: vec![],
             handoff: None,
-            recommendation_ids: vec![],
-            idea_ids: vec![],
         })
     })?;
     for item in &mut found {
-        item.stories = rows(db, "SELECT story,failure_path FROM stories WHERE roadmap_id=?1 ORDER BY position", [&item.id], |r| {
-            Ok(Story { story: r.get(0)?, failure_path: r.get(1)? })
-        })?;
-        item.frames = rows(db, "SELECT body FROM frames WHERE roadmap_id=?1 ORDER BY position", [&item.id], |r| r.get::<_, String>(0))?
-            .iter()
-            .map(|body| Ok(serde_json::from_str(body)?))
-            .collect::<Result<_>>()?;
+        item.frames = frames_of(db, &item.id)?;
         item.handoff = db
             .query_row("SELECT * FROM handoffs WHERE roadmap_id=?1 ORDER BY created_at DESC, rowid DESC LIMIT 1", [&item.id], |r| {
                 let at: i64 = r.get("roadmap_revision")?;
@@ -105,16 +99,15 @@ fn load(db: &Connection, clause: &str, args: impl rusqlite::Params) -> Result<Ve
                 })
             })
             .optional()?;
-        item.recommendation_ids =
-            rows(db, "SELECT recommendation_id FROM roadmap_recommendations WHERE roadmap_id=?1", [&item.id], |r| r.get(0))?;
-        item.idea_ids = rows(
-            db,
-            "SELECT DISTINCT r.idea_id FROM roadmap_recommendations rr JOIN recommendations r ON r.id=rr.recommendation_id WHERE rr.roadmap_id=?1",
-            [&item.id],
-            |r| r.get(0),
-        )?;
     }
     Ok(found)
+}
+
+fn frames_of(db: &Connection, item: &str) -> Result<Vec<Frame>> {
+    rows(db, "SELECT body FROM frames WHERE roadmap_id=?1 ORDER BY position", [item], |r| r.get::<_, String>(0))?
+        .iter()
+        .map(|body| Ok(serde_json::from_str(body)?))
+        .collect()
 }
 
 fn check_revision(tx: &Transaction<'_>, id: &str, base: i64) -> Result<()> {
@@ -135,66 +128,74 @@ fn write_handoff(tx: &Transaction<'_>, item: &str, revision: i64, prompt: &str) 
 }
 
 impl Store {
+    /// Everything on the plan, in order. Work for an idea that was set aside is
+    /// left out until the idea comes back.
     pub fn roadmap(&self, product_id: &str) -> Result<Vec<RoadmapItem>> {
-        load(&self.product_db(product_id)?, "ORDER BY position", [])
+        load(&self.product_db(product_id)?, "WHERE m.built_at IS NOT NULL OR i.id IS NULL OR i.status='inbox' ORDER BY m.position, m.created_at", [])
     }
 
     pub fn roadmap_item(&self, product_id: &str, id: &str) -> Result<RoadmapItem> {
-        load(&self.product_db(product_id)?, "WHERE id=?1", [id])?
+        load(&self.product_db(product_id)?, "WHERE m.id=?1", [id])?
             .pop()
-            .ok_or_else(|| Error::user("That roadmap item no longer exists."))
+            .ok_or_else(|| Error::user("That plan item no longer exists."))
     }
 
-    /// Accepts a recommendation and gives it a roadmap item. Accepting twice returns
-    /// the item it already has. Sibling recommendations stay open.
-    pub fn add_to_roadmap(&self, product_id: &str, recommendation_id: &str) -> Result<String> {
+    /// The founder decides when an idea or an item happens. It stays there through
+    /// later reviews. `milestone` None is not now; `before` is the item it goes in
+    /// front of, or None for last.
+    pub fn place(&self, product_id: &str, id: &str, milestone: Option<i64>, before: Option<&str>) -> Result<String> {
         let mut db = self.product_db(product_id)?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let linked: Option<String> = tx
-            .query_row("SELECT roadmap_id FROM roadmap_recommendations WHERE recommendation_id=?1", [recommendation_id], |r| r.get(0))
-            .optional()?;
-        if let Some(id) = linked {
-            return Ok(id);
+        if let Some(m) = milestone {
+            let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM milestones WHERE position=?1)", [m], |r| r.get(0))?;
+            if !exists {
+                return Err(Error::user("That milestone is no longer in the plan."));
+            }
         }
-        let (title, summary, rationale): (String, String, String) = tx
-            .query_row("SELECT title,summary,rationale FROM recommendations WHERE id=?1 AND status='open'", [recommendation_id], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })
-            .optional()?
-            .ok_or_else(|| Error::user("That recommendation has been replaced or already decided."))?;
-        let id = new_id("rmp");
-        tx.execute(
-            "INSERT INTO roadmap_items (id,title,outcome,lane,position,created_at)
-             VALUES (?1,?2,?3,'next',(SELECT COALESCE(MAX(position),0)+1 FROM roadmap_items WHERE lane='next'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-            [&id, &title, &summary],
-        )?;
-        tx.execute("INSERT INTO roadmap_recommendations (roadmap_id,recommendation_id) VALUES (?1,?2)", [id.as_str(), recommendation_id])?;
-        tx.execute("UPDATE recommendations SET status='accepted' WHERE id=?1", [recommendation_id])?;
-        log_decision(&tx, Decision {
-            target: recommendation_id,
-            authority: "founder",
-            action: "accepted onto roadmap",
-            after: Some(id.clone()),
-            reason: &rationale,
-            ..Default::default()
-        })?;
+        let item: Option<String> = tx
+            .query_row("SELECT id FROM roadmap_items WHERE (id=?1 OR idea_id=?1) AND built_at IS NULL ORDER BY created_at, id LIMIT 1", [id], |r| r.get(0))
+            .optional()?;
+        let item = match item {
+            Some(item) => item,
+            None => {
+                let new = new_id("rmp");
+                let added = tx.execute(
+                    "INSERT INTO roadmap_items (id,idea_id,title,position,created_at)
+                     SELECT ?1,id,title,0,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM ideas
+                     WHERE id=?2 AND NOT EXISTS(SELECT 1 FROM roadmap_items WHERE idea_id=?2)",
+                    [new.as_str(), id],
+                )?;
+                if added == 0 {
+                    return Err(Error::user("That is already built, or no longer exists."));
+                }
+                new
+            }
+        };
+        tx.execute("UPDATE roadmap_items SET milestone=?2, pinned=1 WHERE id=?1", params![item, milestone])?;
+        let mut order: Vec<String> = rows(&tx, "SELECT id FROM roadmap_items WHERE id<>?1 ORDER BY position, created_at", [&item], |r| r.get(0))?;
+        let at = before.and_then(|b| order.iter().position(|i| i == b)).unwrap_or(order.len());
+        order.insert(at, item.clone());
+        for (position, other) in order.iter().enumerate() {
+            tx.execute("UPDATE roadmap_items SET position=?2 WHERE id=?1", params![other, position as i64])?;
+        }
+        let after = milestone.map_or("not now".into(), |m| format!("milestone {}", m + 1));
+        log_decision(&tx, Decision { target: &item, authority: "founder", action: "placed", after: Some(after), ..Default::default() })?;
         tx.commit()?;
-        Ok(id)
+        Ok(item)
     }
 
-    pub fn move_roadmap_item(&self, product_id: &str, id: &str, lane: &str, index: usize) -> Result<()> {
-        if !LANES.contains(&lane) {
-            return Err(Error::user("Unknown lane."));
-        }
+    /// Hands the timing back to the PM, from its next review.
+    pub fn unpin(&self, product_id: &str, id: &str) -> Result<()> {
+        self.product_db(product_id)?.execute("UPDATE roadmap_items SET pinned=0 WHERE id=?1", [id])?;
+        Ok(())
+    }
+
+    pub fn set_built(&self, product_id: &str, id: &str, built: bool) -> Result<()> {
         let mut db = self.product_db(product_id)?;
         let tx = db.transaction()?;
-        let mut column: Vec<String> =
-            rows(&tx, "SELECT id FROM roadmap_items WHERE lane=?1 AND id<>?2 ORDER BY position", [lane, id], |r| r.get(0))?;
-        column.insert(index.min(column.len()), id.into());
-        tx.execute("UPDATE roadmap_items SET lane=?2 WHERE id=?1", [id, lane])?;
-        for (position, item) in column.iter().enumerate() {
-            tx.execute("UPDATE roadmap_items SET position=?2 WHERE id=?1", params![item, position as i64])?;
-        }
+        tx.execute("UPDATE roadmap_items SET built_at=CASE WHEN ?2 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END WHERE id=?1", params![id, built])?;
+        let action = if built { "marked done" } else { "marked not done" };
+        log_decision(&tx, Decision { target: id, authority: "founder", action, ..Default::default() })?;
         tx.commit()?;
         Ok(())
     }
@@ -202,8 +203,8 @@ impl Store {
     /// Returns the revision the draft is anchored to.
     pub fn begin_plan(&self, product_id: &str, id: &str) -> Result<i64> {
         let db = self.product_db(product_id)?;
-        if db.execute("UPDATE roadmap_items SET plan_status='drafting', error=NULL WHERE id=?1 AND plan_status<>'drafting'", [id])? == 0 {
-            return Err(Error::user("This plan is already being drafted."));
+        if db.execute("UPDATE roadmap_items SET plan_status='drafting', error=NULL WHERE id=?1 AND kind='build' AND plan_status<>'drafting'", [id])? == 0 {
+            return Err(Error::user("This is already being drafted."));
         }
         Ok(db.query_row("SELECT revision FROM roadmap_items WHERE id=?1", [id], |r| r.get(0))?)
     }
@@ -211,8 +212,7 @@ impl Store {
     pub fn fail_plan(&self, product_id: &str, id: &str, error: &str) -> Result<()> {
         // An earlier good plan stays usable.
         self.product_db(product_id)?.execute(
-            "UPDATE roadmap_items SET error=?2, plan_status=CASE WHEN EXISTS(SELECT 1 FROM stories WHERE roadmap_id=?1) THEN 'ready' ELSE 'failed' END
-             WHERE id=?1 AND plan_status='drafting'",
+            "UPDATE roadmap_items SET error=?2, plan_status=CASE WHEN story<>'' THEN 'ready' ELSE 'failed' END WHERE id=?1 AND plan_status='drafting'",
             [id, error],
         )?;
         Ok(())
@@ -220,24 +220,23 @@ impl Store {
 
     pub fn save_plan(&self, product_id: &str, id: &str, base_revision: i64, plan: &Plan) -> Result<()> {
         frames::validate(&plan.frames)?;
-        if plan.stories.is_empty() || plan.prompt.trim().is_empty() {
-            return Err(Error::user("The draft came back without a story or a prompt."));
-        }
         let mut db = self.product_db(product_id)?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         check_revision(&tx, id, base_revision)?;
         tx.execute(
-            "UPDATE roadmap_items SET title=?2,outcome=?3,scope=?4,exclusions=?5,risks=?6,success_check=?7,
+            "UPDATE roadmap_items SET title=?2,story=?3,builds=?4,worked_if=?5,stop_if=?6,files=?7,risks=?8,
                plan_status='ready',error=NULL,needs_review=NULL,revision=revision+1 WHERE id=?1",
-            params![id, plan.title, plan.outcome, plan.scope, plan.exclusions, plan.risks, plan.success_check],
+            params![
+                id,
+                plan.title,
+                plan.story,
+                serde_json::to_string(&plan.builds)?,
+                plan.worked_if,
+                plan.stop_if,
+                serde_json::to_string(&plan.files)?,
+                plan.risk
+            ],
         )?;
-        tx.execute("DELETE FROM stories WHERE roadmap_id=?1", [id])?;
-        for (i, s) in plan.stories.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO stories (id,roadmap_id,position,story,failure_path) VALUES (?1,?2,?3,?4,?5)",
-                params![new_id("sto"), id, i as i64, s.story, s.failure_path],
-            )?;
-        }
         tx.execute("DELETE FROM frames WHERE roadmap_id=?1", [id])?;
         for (i, f) in plan.frames.iter().enumerate() {
             tx.execute(
@@ -267,11 +266,7 @@ impl Store {
                 )?;
             }
         }
-        let all: Vec<Frame> = rows(&tx, "SELECT body FROM frames WHERE roadmap_id=?1 ORDER BY position", [id], |r| r.get::<_, String>(0))?
-            .iter()
-            .map(|b| Ok(serde_json::from_str(b)?))
-            .collect::<Result<_>>()?;
-        frames::validate(&all)?;
+        frames::validate(&frames_of(&tx, id)?)?;
         tx.execute("UPDATE roadmap_items SET revision=revision+1 WHERE id=?1", [id])?;
         if let Some(prompt) = prompt.filter(|p| !p.trim().is_empty()) {
             write_handoff(&tx, id, base_revision + 1, prompt)?;
@@ -316,26 +311,14 @@ impl Store {
         Ok(())
     }
 
-    /// The founder looked at the flagged change and the decision stands.
-    pub fn clear_review(&self, product_id: &str, record_id: &str) -> Result<()> {
+    /// The founder looked at the flagged change and the plan stands.
+    pub fn clear_review(&self, product_id: &str, id: &str) -> Result<()> {
         let mut db = self.product_db(product_id)?;
         let tx = db.transaction()?;
-        let why: Option<String> = match record_id.split('_').next() {
-            Some("ide") => {
-                let why = tx.query_row("SELECT needs_review FROM ideas WHERE id=?1", [record_id], |r| r.get(0))?;
-                tx.execute("UPDATE ideas SET needs_review=NULL WHERE id=?1", [record_id])?;
-                tx.execute("UPDATE recommendations SET needs_review=NULL WHERE idea_id=?1", [record_id])?;
-                why
-            }
-            Some("rmp") => {
-                let why = tx.query_row("SELECT needs_review FROM roadmap_items WHERE id=?1", [record_id], |r| r.get(0))?;
-                tx.execute("UPDATE roadmap_items SET needs_review=NULL WHERE id=?1", [record_id])?;
-                why
-            }
-            _ => return Err(Error::user("Nothing to review there.")),
-        };
+        let why: Option<String> = tx.query_row("SELECT needs_review FROM roadmap_items WHERE id=?1", [id], |r| r.get(0))?;
         if let Some(why) = why {
-            log_decision(&tx, Decision { target: record_id, authority: "founder", action: "reviewed, still stands", reason: &why, ..Default::default() })?;
+            tx.execute("UPDATE roadmap_items SET needs_review=NULL WHERE id=?1", [id])?;
+            log_decision(&tx, Decision { target: id, authority: "founder", action: "reviewed, still stands", reason: &why, ..Default::default() })?;
         }
         tx.commit()?;
         Ok(())

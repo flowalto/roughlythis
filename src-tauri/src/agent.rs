@@ -203,13 +203,6 @@ impl ClaudeCli {
     }
 }
 
-/// Progress that is not an action worth recording.
-const WRITING_UP: &str = "Writing up the result";
-
-pub fn is_action(step: &str) -> bool {
-    step != WRITING_UP
-}
-
 /// Tool use, in words a founder would recognise. File paths are shown relative to
 /// the staged copy, whose own location means nothing to anyone.
 fn describe(event: &Value, root: Option<&Path>) -> Vec<String> {
@@ -226,7 +219,7 @@ fn describe(event: &Value, root: Option<&Path>) -> Vec<String> {
             "Glob" | "Grep" => Some(format!("Looking for {}", text("pattern")?)),
             "WebSearch" => Some(format!("Searching the web: {}", text("query")?)),
             "WebFetch" => Some(format!("Reading {}", text("url")?)),
-            "StructuredOutput" => Some(WRITING_UP.into()),
+            "StructuredOutput" => Some("Writing up the result".into()),
             _ => None,
         }
     }).collect()
@@ -254,10 +247,12 @@ impl Agent for ClaudeCli {
 }
 
 /// Second check on our side of the boundary, whatever the agent claims.
-pub fn conform(schema: &Value, value: &Value) -> Result<()> {
+/// Returns what does not fit, and where, up to a readable number of problems.
+pub fn misfits(schema: &Value, value: &Value) -> Result<Vec<String>> {
     let validator = jsonschema::validator_for(schema).map_err(|e| Error::user(format!("Internal schema error: {e}")))?;
-    match validator.iter_errors(value).next() {
-        Some(e) => Err(Error::user(format!("The answer did not have the expected shape ({e}). Nothing was changed."))),
-        None => Ok(()),
-    }
+    Ok(validator.iter_errors(value).take(12).map(|e| {
+        // An error quotes the whole value it is about, which can be most of the answer.
+        let what: String = e.to_string().chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect();
+        format!("At {}: {what}", e.instance_path())
+    }).collect())
 }
