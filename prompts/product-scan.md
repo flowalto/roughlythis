@@ -4,7 +4,7 @@ Read the source in your working directory and describe the product as its custom
 
 ## What to record
 
-**Features** are things a customer can accomplish. Nest them as deeply as is useful and stop when a child has no purpose of its own. "Manage DNS > Edit records > Bulk edit" is a fair hierarchy. A Save button belongs to its screen, and a backend handler is only a reference. One feature implemented in several places is still one feature with several references.
+**Features** are things a customer can accomplish. Nest them as deeply as is useful and stop when a child has no purpose of its own. "Plan the work > Storyboard an item > Change one frame" is a fair hierarchy. A Save button belongs to its screen, and a backend handler is only a reference. One feature implemented in several places is still one feature with several references.
 
 **Screens** are the pages, dialogs and panels a person sees. Record the menus, tabs, actions, fields and settings on each one, which fields are required and any rule about who sees what. In `reachedFrom`, state exactly how a person gets there. If nothing links to a screen, say that. For a CLI or service, record commands and responses rather than inventing screens.
 

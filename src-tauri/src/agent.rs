@@ -23,7 +23,7 @@ pub struct Job {
     pub timeout: Duration,
 }
 
-/// Short, human progress such as "Reading src/Records.tsx".
+/// Short, human progress such as "Reading src/App.tsx".
 pub type Progress = Arc<dyn Fn(String) + Send + Sync>;
 pub type Pending<'a> = Pin<Box<dyn Future<Output = Result<Value>> + Send + 'a>>;
 

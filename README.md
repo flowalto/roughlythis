@@ -39,16 +39,18 @@ cargo clippy --all-targets
 
 The tests run scans, corrections, sources and reviews against real SQLite, files and Git, with scripted agent answers. They never call Claude. Drafting a plan item is not covered yet.
 
-## Walk through Cedar DNS
+## Walk through it on itself
 
-1. Copy `fixtures/cedar-dns` somewhere outside this repository and run `git init` there, then commit it.
-2. Create a product named Cedar DNS, add that folder and start the scan.
-3. Open Ideas. The PM starts on its first plan by itself. Add "Customers keep asking where to change an MX record." while it works, and it looks again when it is done.
+Roughly This is its own example.
+
+1. Create a product named Roughly This.
+2. Add your checkout of this repository as its folder and start the scan.
+3. Open Ideas. The PM starts on its first plan by itself. Add "Let me paste a screenshot as an idea" while it works, and it looks again when it is done.
 4. **Up next** lists what is in the plan, in rough order. Drag an idea there to change when it happens. Choose any idea to see why the PM ranked it where it did. Drag yours into the order you care about, choose **I like it** on one of the PM's, or **Set aside** what you don't want.
 5. In Plan, drag an item to another milestone. It stays where you put it, and the PM plans around it.
 6. Open an item to get its storyboard. Enlarge a frame, choose **Change this** and say what is wrong, then **Copy prompt**.
-7. In Product > User Interface, select the DNS records screen and tell the PM what it got wrong. Restart the app: the correction is still there.
-8. Copy `fixtures/cedar-dns-linked/DomainDetail.tsx` over `src/pages/DomainDetail.tsx` in your copy and choose **Refresh** in Sources. The journey updates, plans that rested on it ask for another look, and the PM reviews the whole plan.
+7. In Product > User Interface, select the Ideas screen and tell the PM what it got wrong. Restart the app: the correction is still there.
+8. Give the prompt to your coding agent. When it has built the change, choose **Refresh** in Sources. What the PM knows about the product updates, plans that rested on what changed ask for another look, and the PM reviews the whole plan.
 
 ## Folders and GitHub
 
@@ -56,7 +58,7 @@ Add a folder, a GitHub repository, or both. A checkout and its repository become
 
 GitHub is read with the login your GitHub CLI already has. Public repositories work without one. Your checkout is never fetched into, pulled or changed: comparisons happen in a cache in the app's own data folder.
 
-Untick folders that are not your product, such as samples or test data. For this repository, that is `fixtures`.
+Untick folders that are not your product, such as samples or test data.
 
 ## How it is put together
 

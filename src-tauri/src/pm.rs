@@ -64,7 +64,7 @@ fn copy_read(source: &Source, survey: &scan::Survey) -> String {
 pub struct Target {
     /// Record id, or the product id for the product as a whole.
     pub id: String,
-    /// Breadcrumb shown to the founder, e.g. "Product / DNS records".
+    /// Breadcrumb shown to the founder, e.g. "Ideas / Windows installer".
     pub label: String,
     /// One part of the record the founder is pointing at.
     pub focus: Option<Focus>,

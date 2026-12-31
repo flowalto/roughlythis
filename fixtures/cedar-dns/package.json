@@ -1,6 +1,0 @@
-{
-  "name": "cedar-dns-dashboard",
-  "private": true,
-  "description": "Cedar DNS customer dashboard and API",
-  "dependencies": { "hono": "^4.0.0", "react": "^19.0.0", "react-router": "^7.0.0", "stripe": "^20.0.0" }
-}

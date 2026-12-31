@@ -2,7 +2,7 @@
 
 Propose what this product should be better at than the alternative its customers have today. Suggest three to five priorities in total, counting those already approved.
 
-A good priority can settle an argument. "Excellent UX" cannot. "An owner can find and edit an MX record without contacting support" can.
+A good priority can settle an argument. "Excellent UX" cannot. "A founder can get from a rough idea to a prompt they would use without writing a spec" can.
 
 For each one give:
 

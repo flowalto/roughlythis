@@ -1,5 +1,5 @@
-//! The Cedar DNS flow end to end: real SQLite, real files, real git, scripted
-//! agent answers. Nothing outside the test's own temp directory is touched.
+//! Roughly This looking at itself, end to end: real SQLite, real files, real git,
+//! scripted agent answers. Nothing outside the test's own temp directory is touched.
 
 use roughly_this_lib::agent::{Agent, Job, Pending, Progress};
 use roughly_this_lib::error::Error;
@@ -45,21 +45,20 @@ struct Bench {
     agent: Scripted,
 }
 
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() { copy(&entry.path(), &target) } else { std::fs::copy(entry.path(), target).map(|_| ()).unwrap() }
-    }
-}
-
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures")
-}
+/// Roughly This, cut down to what a scan needs. Not the live source, so that a change to
+/// the app never breaks a test about scanning.
+const SAMPLE: &[(&str, &str)] = &[
+    ("README.md", "# Roughly This\n\nA product manager for founders who already use a coding agent.\n"),
+    ("docs/notes.md", "# Notes\n\nNobody has installed it yet.\n"),
+    ("src/App.tsx", "export const App = () => (\n  <Routes>\n    <Ideas />\n    <Plan />\n  </Routes>\n);\n"),
+    ("src/features/Ideas.tsx", "export const Ideas = () => <h1>Ideas</h1>;\n"),
+    ("src/features/Plan.tsx", "export const Plan = () => <h1>Plan</h1>;\n"),
+    ("src-tauri/src/pm.rs", "pub fn review() {}\n"),
+];
+const LINKED_IDEAS: &str = "export const Ideas = () => <><h1>Ideas</h1><a href=\"/plan\">In the plan</a></>;\n";
 
 fn git(repo: &Path, args: &[&str]) {
-    let identity = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"];
+    let identity = ["-c", "user.name=Sample", "-c", "user.email=sample@example.invalid", "-c", "commit.gpgsign=false"];
     let done = Command::new("git").arg("-C").arg(repo).args(identity).args(args).output().unwrap();
     assert!(done.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&done.stderr));
 }
@@ -67,13 +66,17 @@ fn git(repo: &Path, args: &[&str]) {
 impl Bench {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let (data, repo) = (dir.path().join("data"), dir.path().join("cedar"));
-        copy(&fixtures().join("cedar-dns"), &repo);
-        std::fs::write(repo.join(".env"), "REGISTRAR_TOKEN=do-not-read").unwrap();
+        let (data, repo) = (dir.path().join("data"), dir.path().join("roughlythis"));
+        for (path, text) in SAMPLE {
+            let path = repo.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        std::fs::write(repo.join(".env"), "GITHUB_TOKEN=do-not-read").unwrap();
         std::fs::write(repo.join("credentials.json"), "{\"token\":\"do-not-read\"}").unwrap();
         git(&repo, &["init", "-q"]);
         git(&repo, &["add", "."]);
-        git(&repo, &["commit", "-qm", "Cedar DNS"]);
+        git(&repo, &["commit", "-qm", "Roughly This"]);
         // Stands in for GitHub, so nothing leaves the machine.
         let repos = Repos::new(data.clone(), dir.path().join("hub").to_string_lossy());
         Bench { store: Store::new(&data).unwrap(), _dir: dir, data, repo, repos, agent: Scripted::default() }
@@ -100,40 +103,40 @@ fn screen(id: &str, name: &str, route: &str, from: &str, file: &str, features: V
 }
 
 fn journey(id: &str, steps: Value) -> Value {
-    json!({"id": id, "name": "Update mail routing", "actor": "Owner", "goal": "Point mail at a new provider", "trigger": "Provider gives an MX value",
-           "success": "Record saved", "recovery": "Draft is kept", "steps": steps, "refs": refs("src/pages/DnsEditor.tsx")})
+    json!({"id": id, "name": "Get a prompt for an idea", "actor": "Founder", "goal": "Hand work to a coding agent", "trigger": "An idea is worth building",
+           "success": "Prompt copied", "recovery": "The last good plan is kept", "steps": steps, "refs": refs("src/features/Plan.tsx")})
 }
 
 fn first_scan() -> Value {
     json!({
-        "overview": "A registrar dashboard for managing domains.",
+        "overview": "A product manager that ranks a founder's ideas and plans them.",
         "features": [
-            {"id": "new_dns", "parentId": null, "name": "Edit DNS records", "purpose": "Change where a domain points", "behaviour": "Edits A, AAAA, CNAME, MX and TXT",
-             "audience": "Beginners", "availability": "Owners", "refs": refs("src/pages/DnsEditor.tsx")},
-            {"id": "new_mx", "parentId": "new_dns", "name": "Edit MX", "purpose": "Route mail", "behaviour": "MX value and priority",
-             "audience": "Beginners", "availability": "Owners", "refs": refs("src/pages/DnsEditor.tsx")}
+            {"id": "new_plan", "parentId": null, "name": "Plan the work", "purpose": "See what gets built when", "behaviour": "Lists items by milestone",
+             "audience": "Beginners", "availability": "Everyone", "refs": refs("src/features/Plan.tsx")},
+            {"id": "new_move", "parentId": "new_plan", "name": "Move work to another milestone", "purpose": "Change what comes first", "behaviour": "Drag a card or use its menu",
+             "audience": "Beginners", "availability": "Everyone", "refs": refs("src/features/Plan.tsx")}
         ],
         "screens": [
-            screen("new_detail", "Domain details", "/domains/:domain", "Domains list", "src/pages/DomainDetail.tsx", json!([]),
-                   json!([{"kind": "link", "label": "Renewal settings", "detail": "", "required": false}])),
-            screen("new_editor", "DNS records", "/domains/:domain/dns", "Advanced settings > Zone files only", "src/pages/DnsEditor.tsx", json!(["new_dns", "new_mx"]),
-                   json!([{"kind": "field", "label": "Value", "detail": "", "required": true}]))
+            screen("new_ideas", "Ideas", "/ideas", "Main menu", "src/features/Ideas.tsx", json!([]),
+                   json!([{"kind": "link", "label": "Look again", "detail": "", "required": false}])),
+            screen("new_board", "Plan", "/plan", "Main menu only", "src/features/Plan.tsx", json!(["new_plan", "new_move"]),
+                   json!([{"kind": "field", "label": "When", "detail": "", "required": true}]))
         ],
-        "journeys": [journey("new_mail", json!([{"screenId": "new_editor", "action": "Open Advanced settings, then the zone", "result": "Records listed"}]))],
+        "journeys": [journey("new_prompt", json!([{"screenId": "new_board", "action": "Open Plan from the menu, then the item", "result": "Prompt shown"}]))],
         "retired": [], "conflicts": [], "changes": [], "gaps": []
     })
 }
 
 #[tokio::test]
-async fn cedar_dns_flow() {
+async fn roughly_this_flow() {
     let mut b = Bench::new();
-    let product = b.store.create_product("Cedar DNS", "Domains without an IT department").unwrap().id;
+    let product = b.store.create_product("Roughly This", "A product manager for founders with a coding agent").unwrap().id;
     let source = b.store.add_source(&product, "git", &b.repo.to_string_lossy(), None).unwrap();
 
     // 1. Scan. The agent is given a copy without credentials.
     b.agent.then(|job| {
         let dir = job.read_dir.as_ref().unwrap();
-        assert!(dir.join("src/pages/DnsEditor.tsx").exists());
+        assert!(dir.join("src/features/Plan.tsx").exists());
         assert!(!dir.join(".env").exists() && !dir.join("credentials.json").exists() && !dir.join(".git").exists());
         assert!(!job.prompt.contains("do-not-read"));
         first_scan()
@@ -143,7 +146,7 @@ async fn cedar_dns_flow() {
     // 2. Strategy: proposed by the PM, approved only by the founder.
     b.agent.then(|job| {
         assert!(job.read_dir.as_ref().unwrap().join("source-1/docs").exists(), "documents reach the strategy");
-        json!({"priorities": [{"title": "Make routine DNS changes easy to find", "beneficiary": "Owners", "test": "t", "tradeoff": "x", "rationale": "r"}]})
+        json!({"priorities": [{"title": "Get from a rough idea to a usable prompt", "beneficiary": "Founders", "test": "t", "tradeoff": "x", "rationale": "r"}]})
     });
     b.pm().propose_strategy(&product).await.unwrap();
     let proposed = b.store.strategy(&product).unwrap().priorities.remove(0);
@@ -151,61 +154,61 @@ async fn cedar_dns_flow() {
     b.store.decide_priority(&product, &proposed.id, proposed.revision, true, None).unwrap();
 
     // 3. A correction in chat lands on the selected record and survives a restart.
-    let editor = b.store.knowledge(&product).unwrap().screens.into_iter().find(|s| s.name == "DNS records").unwrap();
-    b.agent.then(|_| json!({"reply": "Changed.", "corrections": [{"field": "audience", "value": "Owners who know what an MX record is"}]}));
-    let selected = Target { id: editor.id.clone(), label: "Selected".into(), focus: None };
-    b.pm().chat(&product, &selected, "They know what an MX record is").await.unwrap();
+    let plan = b.store.knowledge(&product).unwrap().screens.into_iter().find(|s| s.name == "Plan").unwrap();
+    b.agent.then(|_| json!({"reply": "Changed.", "corrections": [{"field": "audience", "value": "Founders who already ship with a coding agent"}]}));
+    let selected = Target { id: plan.id.clone(), label: "Selected".into(), focus: None };
+    b.pm().chat(&product, &selected, "They already ship with a coding agent").await.unwrap();
     b.reopen();
-    let find = |b: &Bench| b.store.knowledge(&product).unwrap().screens.into_iter().find(|s| s.id == editor.id).unwrap();
-    assert_eq!(find(&b).audience, "Owners who know what an MX record is");
+    let find = |b: &Bench| b.store.knowledge(&product).unwrap().screens.into_iter().find(|s| s.id == plan.id).unwrap();
+    assert_eq!(find(&b).audience, "Founders who already ship with a coding agent");
 
     // 4a. Nothing changed: no model call (the script queue is empty) and no new records.
     assert_eq!(b.agent.pending(), 0);
     assert_eq!(b.pm().scan(&product, &source).await.unwrap(), ScanOutcome::Unchanged);
 
-    // 4b. The editor is now linked from domain details.
-    std::fs::copy(fixtures().join("cedar-dns-linked/DomainDetail.tsx"), b.repo.join("src/pages/DomainDetail.tsx")).unwrap();
-    let mail = b.store.knowledge(&product).unwrap().journeys.remove(0);
-    let (editor_id, mail_id) = (editor.id.clone(), mail.id.clone());
+    // 4b. The plan is now linked from Ideas.
+    std::fs::write(b.repo.join("src/features/Ideas.tsx"), LINKED_IDEAS).unwrap();
+    let prompt = b.store.knowledge(&product).unwrap().journeys.remove(0);
+    let (plan_id, prompt_id) = (plan.id.clone(), prompt.id.clone());
     b.agent.then(move |job| {
-        assert!(job.prompt.contains("\"changed\": [\n    \"src/pages/DomainDetail.tsx\"\n  ]"));
+        assert!(job.prompt.contains("\"changed\": [\n    \"src/features/Ideas.tsx\"\n  ]"));
         let mut p = nothing();
-        p["screens"] = json!([screen(&editor_id, "DNS records", "/domains/:domain/dns", "Domain details, or Advanced settings", "src/pages/DnsEditor.tsx", json!([]), json!([]))]);
-        p["journeys"] = json!([journey(&mail_id, json!([{"screenId": editor_id, "action": "Choose Manage DNS records on domain details", "result": "Records listed"}]))]);
+        p["screens"] = json!([screen(&plan_id, "Plan", "/plan", "Ideas, or the main menu", "src/features/Plan.tsx", json!([]), json!([]))]);
+        p["journeys"] = json!([journey(&prompt_id, json!([{"screenId": plan_id, "action": "Choose In the plan on Ideas", "result": "Prompt shown"}]))]);
         // The model wrongly offers an existing feature as new: must not duplicate.
-        p["features"] = json!([{"id": "new_again", "parentId": null, "name": "Edit DNS records", "purpose": "Change where a domain points",
-            "behaviour": "Edits records", "audience": "Beginners", "availability": "Owners", "refs": refs("src/pages/DnsEditor.tsx")}]);
-        p["changes"] = json!(["DNS records can now be opened from domain details."]);
+        p["features"] = json!([{"id": "new_again", "parentId": null, "name": "Plan the work", "purpose": "See what gets built when",
+            "behaviour": "Lists items", "audience": "Beginners", "availability": "Everyone", "refs": refs("src/features/Plan.tsx")}]);
+        p["changes"] = json!(["An item can now be opened from Ideas."]);
         p
     });
     b.pm().scan(&product, &source).await.unwrap();
     let known = b.store.knowledge(&product).unwrap();
     assert_eq!((known.features.len(), known.screens.len(), known.journeys.len()), (2, 2, 1), "no duplicates");
-    assert_eq!(known.journeys[0].id, mail.id);
-    assert!(known.journeys[0].steps[0].action.contains("Manage DNS records"));
-    assert_eq!(find(&b).audience, "Owners who know what an MX record is", "correction outlives the rescan");
+    assert_eq!(known.journeys[0].id, prompt.id);
+    assert!(known.journeys[0].steps[0].action.contains("In the plan"));
+    assert_eq!(find(&b).audience, "Founders who already ship with a coding agent", "correction outlives the rescan");
     assert_eq!(b.store.strategy(&product).unwrap().priorities[0].status, "approved");
 
     // 5. The folder and its GitHub repository are one source, whichever came first.
     let here = b.repo.to_string_lossy().to_string();
-    let hub = b.repo.with_file_name("hub").join("cedar/dns.git");
+    let hub = b.repo.with_file_name("hub").join("flowalto/roughlythis.git");
     std::fs::create_dir_all(&hub).unwrap();
     git(&hub, &["init", "-q", "--bare"]);
     git(&b.repo, &["add", "."]);
     git(&b.repo, &["commit", "-q", "--allow-empty", "-m", "Release"]);
     git(&b.repo, &["push", "-q", &hub.to_string_lossy(), "HEAD"]);
-    git(&b.repo, &["remote", "add", "origin", "git@github.com:Cedar/DNS.git"]);
+    git(&b.repo, &["remote", "add", "origin", "git@github.com:Flowalto/RoughlyThis.git"]);
     let linked = b.store.create_product("Linked", "").unwrap().id;
-    let id = b.store.add_github_source(&linked, "cedar/dns").unwrap();
+    let id = b.store.add_github_source(&linked, "flowalto/roughlythis").unwrap();
     assert_eq!(b.store.add_source(&linked, "git", &here, repos::detect(&b.repo).await.as_deref()).unwrap(), id);
-    assert_eq!(b.store.add_github_source(&linked, "Cedar/dns").unwrap(), id);
+    assert_eq!(b.store.add_github_source(&linked, "Flowalto/roughlythis").unwrap(), id);
     let choose = |reads: &str, skip: &[&str]| {
         b.store.set_source(&linked, &id, reads, None, &skip.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
         b.store.source(&linked, &id).unwrap()
     };
 
-    assert!(b.repos.missing("cedar/dns").await.is_none());
-    assert!(b.repos.missing("cedar/typo").await.is_some(), "a wrong name never becomes a source");
+    assert!(b.repos.missing("flowalto/roughlythis").await.is_none());
+    assert!(b.repos.missing("flowalto/typo").await.is_some(), "a wrong name never becomes a source");
 
     // Same commit, same fingerprints, even if this checkout has Windows line endings.
     let app = std::fs::read_to_string(b.repo.join("src/App.tsx")).unwrap().replace("\r\n", "\n");
@@ -219,8 +222,8 @@ async fn cedar_dns_flow() {
     // Each side moves on by itself.
     let other = b.repo.with_file_name("other");
     git(b.repo.parent().unwrap(), &["clone", "-q", &hub.to_string_lossy(), "other"]);
-    std::fs::write(other.join("docs/pricing.md"), "Now $29").unwrap();
-    git(&other, &["commit", "-qam", "New price"]);
+    std::fs::write(other.join("docs/notes.md"), "Three founders installed it").unwrap();
+    git(&other, &["commit", "-qam", "First installs"]);
     git(&other, &["push", "-q", "origin", "HEAD"]);
     std::fs::write(b.repo.join("src/local.ts"), "export {}").unwrap();
     git(&b.repo, &["add", "src/local.ts"]);
@@ -228,19 +231,19 @@ async fn cedar_dns_flow() {
     std::fs::write(b.repo.join("src/draft.ts"), "export {}").unwrap();
     let link = b.repos.compare(&choose("local", &[]), true).await;
     assert_eq!((link.ahead, link.behind, link.problem), (1, 1, None));
-    assert_eq!((link.incoming, link.outgoing, link.uncommitted), (vec!["docs/pricing.md".into()], vec!["src/local.ts".into()], vec!["src/draft.ts".to_string()]));
+    assert_eq!((link.incoming, link.outgoing, link.uncommitted), (vec!["docs/notes.md".into()], vec!["src/local.ts".into()], vec!["src/draft.ts".to_string()]));
 
     // One copy is read, never a blend, and folders left out stay out.
-    let github = b.repos.read(&choose("github", &["server"]), None).await.unwrap();
+    let github = b.repos.read(&choose("github", &["src-tauri"]), None).await.unwrap();
     assert_eq!(github.commit, link.github.map(|tip| tip.commit));
-    assert!(!github.manifest.contains_key("src/local.ts") && github.manifest.contains_key("docs/pricing.md"));
-    assert!(!github.manifest.keys().any(|path| path.starts_with("server/")));
+    assert!(!github.manifest.contains_key("src/local.ts") && github.manifest.contains_key("docs/notes.md"));
+    assert!(!github.manifest.keys().any(|path| path.starts_with("src-tauri/")));
 }
 
 #[tokio::test]
 async fn bad_scans_leave_the_last_good_state() {
     let b = Bench::new();
-    let product = b.store.create_product("Cedar DNS", "").unwrap().id;
+    let product = b.store.create_product("Roughly This", "").unwrap().id;
     let source = b.store.add_source(&product, "git", &b.repo.to_string_lossy(), None).unwrap();
     b.agent.then(|_| first_scan());
     b.pm().scan(&product, &source).await.unwrap();
@@ -302,18 +305,18 @@ async fn bad_scans_leave_the_last_good_state() {
 #[tokio::test]
 async fn a_moved_file_changes_references_only() {
     let b = Bench::new();
-    let product = b.store.create_product("Cedar DNS", "").unwrap().id;
+    let product = b.store.create_product("Roughly This", "").unwrap().id;
     let source = b.store.add_source(&product, "git", &b.repo.to_string_lossy(), None).unwrap();
     b.agent.then(|_| first_scan());
     b.pm().scan(&product, &source).await.unwrap();
     let feature = b.store.knowledge(&product).unwrap().features[1].clone();
     b.store.correct(&product, &feature.id, "audience", "Administrators", "").unwrap();
 
-    std::fs::rename(b.repo.join("src/pages/DnsEditor.tsx"), b.repo.join("src/pages/Records.tsx")).unwrap();
+    std::fs::rename(b.repo.join("src/features/Plan.tsx"), b.repo.join("src/features/Board.tsx")).unwrap();
     b.agent.then(|_| nothing());
     assert_eq!(b.pm().scan(&product, &source).await.unwrap(), ScanOutcome::Updated { changes: vec![], affected: 0 });
     let now = b.store.knowledge(&product).unwrap().features[1].clone();
-    assert_eq!((now.id, now.audience.as_str(), now.refs[0].path.as_str()), (feature.id, "Administrators", "src/pages/Records.tsx"));
+    assert_eq!((now.id, now.audience.as_str(), now.refs[0].path.as_str()), (feature.id, "Administrators", "src/features/Board.tsx"));
 }
 
 /// Scripts one review and runs it. Ideas are named by title: each milestone lists the
@@ -343,7 +346,7 @@ async fn review(b: &Bench, product: &str, milestones: &[&[&str]], tasks: &[&str]
 #[tokio::test]
 async fn milestones_have_no_dates() {
     let b = Bench::new();
-    let product = b.store.create_product("Cedar DNS", "").unwrap().id;
+    let product = b.store.create_product("Roughly This", "").unwrap().id;
     b.store.add_idea(&product, "Alpha").unwrap();
     review(&b, &product, &[&["Alpha"], &["Bravo"]], &["Call Ann"]).await;
     let state = |b: &Bench| json!([b.store.board(&product).unwrap(), b.store.roadmap(&product).unwrap(), b.store.ideas(&product).unwrap()]);
@@ -371,7 +374,7 @@ async fn milestones_have_no_dates() {
 #[test]
 fn a_plan_with_dates_opens_without_them() {
     let b = Bench::new();
-    let product = b.store.create_product("Cedar DNS", "").unwrap().id;
+    let product = b.store.create_product("Roughly This", "").unwrap().id;
     let path = b.data.join("products").join(&product).join("product.db");
     std::fs::remove_file(&path).unwrap();
     let old = rusqlite::Connection::open(&path).unwrap();
@@ -385,7 +388,7 @@ fn a_plan_with_dates_opens_without_them() {
     }
     old.execute_batch(
         "PRAGMA user_version=4;
-         INSERT INTO product (id,name,description,created_at,headline,reviewed_at) VALUES ('prd_1','Cedar DNS','','2026-12-27','Prove it','2026-12-28');
+         INSERT INTO product (id,name,description,created_at,headline,reviewed_at) VALUES ('prd_1','Roughly This','','2026-12-27','Prove it','2026-12-28');
          INSERT INTO ideas (id,original,origin,title,status,position,created_at) VALUES ('ide_a','Alpha','founder','Alpha','inbox',1,'2026-12-27'), ('ide_b','Bravo','pm','Bravo','inbox',2,'2026-12-27');
          INSERT INTO milestones (position,title,proof,due) VALUES (0,'One','Ann does it','2027-01-04'), (1,'Two','Bob does it','2027-01-17');
          INSERT INTO roadmap_items (id,idea_id,title,position,created_at,milestone,pinned,story) VALUES
@@ -420,7 +423,7 @@ fn listed(b: &Bench, product: &str, milestone: Option<i64>) -> Vec<String> {
 #[tokio::test]
 async fn the_founders_order_survives_a_review() {
     let mut b = Bench::new();
-    let product = b.store.create_product("Cedar DNS", "").unwrap().id;
+    let product = b.store.create_product("Roughly This", "").unwrap().id;
     for title in ["Alpha", "Bravo", "Charlie", "Delta", "Echo"] {
         b.store.add_idea(&product, title).unwrap();
     }
@@ -471,7 +474,7 @@ async fn the_founders_order_survives_a_review() {
 #[tokio::test]
 async fn undo_steps_back_one_correction() {
     let b = Bench::new();
-    let product = b.store.create_product("Cedar DNS", "").unwrap().id;
+    let product = b.store.create_product("Roughly This", "").unwrap().id;
     let source = b.store.add_source(&product, "git", &b.repo.to_string_lossy(), None).unwrap();
     b.agent.then(|_| first_scan());
     b.pm().scan(&product, &source).await.unwrap();
