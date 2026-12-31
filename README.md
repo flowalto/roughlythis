@@ -37,14 +37,14 @@ cargo test
 cargo clippy --all-targets
 ```
 
-The tests run scans, corrections and sources against real SQLite, files and Git, with scripted agent answers. They never call Claude. Reviews and plans are not covered yet.
+The tests run scans, corrections, sources and reviews against real SQLite, files and Git, with scripted agent answers. They never call Claude. Drafting a plan item is not covered yet.
 
 ## Walk through Cedar DNS
 
 1. Copy `fixtures/cedar-dns` somewhere outside this repository and run `git init` there, then commit it.
 2. Create a product named Cedar DNS, add that folder and start the scan.
 3. Open Ideas. The PM starts on its first plan by itself. Add "Customers keep asking where to change an MX record." while it works, and it looks again when it is done.
-4. Choose an idea to see why it is ranked where it is. Drag yours into the order you care about, choose **I like it** on one of the PM's, or **Set aside** what you don't want.
+4. **Up next** lists what is in the plan, in rough order. Drag an idea there to change when it happens. Choose any idea to see why the PM ranked it where it did. Drag yours into the order you care about, choose **I like it** on one of the PM's, or **Set aside** what you don't want.
 5. In Plan, drag an item to another milestone. It stays where you put it, and the PM plans around it.
 6. Open an item to get its storyboard. Enlarge a frame, choose **Change this** and say what is wrong, then **Copy prompt**.
 7. In Product > User Interface, select the DNS records screen and tell the PM what it got wrong. Restart the app: the correction is still there.
