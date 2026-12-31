@@ -26,7 +26,7 @@ If the repository is in a synced folder such as OneDrive, move the build output 
 target-dir = "C:/cargo-target/roughlythis"
 ```
 
-Once you have followed the walkthrough below, `npm run try` opens what you are building on a throwaway copy of that Roughly This product. The copy is deleted when you close the window. Your real data and checkout are not touched.
+Once you have followed the walkthrough below, `npm run try` opens what you are building on a throwaway copy of that Roughly This product. With `npm run try -- --fresh` it opens empty, as on a first run. The copy is deleted when you close the window. Your real data and checkout are not touched.
 
 ## Check it
 

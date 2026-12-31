@@ -1,5 +1,6 @@
 // npm run try: builds the working tree and opens it on a throwaway copy of the real
 // Roughly This product. Nothing done in that window reaches the real data or checkout.
+// With --fresh it opens empty, as on a first run.
 
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -9,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 
 const PRODUCT = "Roughly This";
 const PREFIX = "roughly-this-try-";
+const fresh = process.argv.includes("--fresh");
 const repo = resolve(import.meta.dirname, "..");
 const live = join(
   process.platform === "win32" ? process.env.APPDATA : process.platform === "darwin" ? join(homedir(), "Library/Application Support") : (process.env.XDG_DATA_HOME ?? join(homedir(), ".local/share")),
@@ -56,29 +58,49 @@ const pids = join(trial, "pids");
 writeFileSync(pids, `${process.pid}\n`);
 process.on("exit", () => remove(trial));
 
+/** Sending work writes in the main folder, and an agent there may push. So the app is
+ *  given a clone with no remote. */
+const cloned = (from, name) => {
+  const clone = join(trial, name);
+  run("git", ["clone", "--quiet", from, clone]);
+  git(clone, "remote", "remove", "origin");
+  return clone;
+};
+
 const data = join(trial, "data");
 mkdirSync(join(data, "products"), { recursive: true });
 const app = copy(join(live, "app.db"), join(data, "app.db"));
-app.prepare("DELETE FROM products WHERE name<>?").run(PRODUCT);
-const products = app.prepare("SELECT id FROM products").all();
-app.close();
-if (products.length !== 1) stop(`The app has ${products.length} products named ${PRODUCT}. It needs exactly one.`);
-const [{ id }] = products;
-mkdirSync(join(data, "products", id));
-const product = copy(join(live, "products", id, "product.db"), join(data, "products", id, "product.db"));
-if (existsSync(join(live, "prompts"))) cpSync(join(live, "prompts"), join(data, "prompts"), { recursive: true });
-
-// Sending work writes in the main folder, and an agent there may push. So each folder
-// becomes a clone with no remote.
-for (const source of product.prepare("SELECT id, path FROM sources WHERE path NOT LIKE 'github.com/%'").all()) {
-  if (!existsSync(join(source.path, ".git"))) stop(`${source.path} is not a Git checkout, so it cannot be copied.`);
-  const clone = join(trial, source.id);
-  run("git", ["clone", "--quiet", source.path, clone]);
-  git(clone, "remote", "remove", "origin");
-  product.prepare("UPDATE sources SET path=? WHERE id=?").run(clone, source.id);
-  console.log(`Its folder: ${clone}, a clone of ${source.path} at ${git(clone, "log", "-1", "--format=%h %s")}`);
+let about;
+if (fresh) {
+  // As someone new meets it, except that it finds Claude Code where this one does.
+  app.exec("DELETE FROM products; DELETE FROM preferences WHERE key<>'claude_path'");
+  app.close();
+  about = `with no products yet. When it asks for a folder, give it this clone:\n\n  ${cloned(repo, "roughlythis")}\n`;
+} else {
+  app.prepare("DELETE FROM products WHERE name<>?").run(PRODUCT);
+  const products = app.prepare("SELECT id FROM products").all();
+  app.close();
+  if (products.length !== 1) stop(`The app has ${products.length} products named ${PRODUCT}. It needs exactly one.`);
+  const [{ id }] = products;
+  mkdirSync(join(data, "products", id));
+  const product = copy(join(live, "products", id, "product.db"), join(data, "products", id, "product.db"));
+  for (const source of product.prepare("SELECT id, path FROM sources WHERE path NOT LIKE 'github.com/%'").all()) {
+    if (!existsSync(join(source.path, ".git"))) stop(`${source.path} is not a Git checkout, so it cannot be copied.`);
+    product.prepare("UPDATE sources SET path=? WHERE id=?").run(cloned(source.path, source.id), source.id);
+  }
+  product.close();
+  if (existsSync(join(live, "prompts"))) cpSync(join(live, "prompts"), join(data, "prompts"), { recursive: true });
+  about = `on a copy of ${PRODUCT}.`;
 }
-product.close();
+
+/** The folder is chosen by hand in a fresh run, so the real one can be picked by mistake. */
+const pickedReal = () =>
+  readdirSync(join(data, "products")).some((id) => {
+    const db = new DatabaseSync(join(data, "products", id, "product.db"), { readOnly: true });
+    const paths = db.prepare("SELECT path FROM sources").all();
+    db.close();
+    return paths.some((s) => resolve(s.path).toLowerCase() === repo.toLowerCase());
+  });
 
 // The interface is built in and the target folder is its own, so this never meets
 // `npm run tauri dev`, which may be open on the real product.
@@ -87,7 +109,7 @@ const target = join(target_directory, "try");
 run(process.execPath, [join(repo, "node_modules/@tauri-apps/cli/tauri.js"), "build", "--debug", "--no-bundle"], { stdio: "inherit", env: { ...process.env, CARGO_TARGET_DIR: target } });
 
 const changed = git(repo, "status", "--porcelain") ? " plus uncommitted changes" : "";
-console.log(`Trying ${git(repo, "log", "-1", "--format=%h %s")}${changed}, on a copy of ${PRODUCT}. Closing the window deletes the copy.`);
+console.log(`Trying ${git(repo, "log", "-1", "--format=%h %s")}${changed}, ${about}\nClosing the window deletes everything it holds.`);
 const window = spawn(join(target, "debug", process.platform === "win32" ? "roughly-this.exe" : "roughly-this"), {
   stdio: "inherit",
   env: { ...process.env, ROUGHLY_THIS_DATA_DIR: data, WEBVIEW2_USER_DATA_FOLDER: join(trial, "webview") },
@@ -95,4 +117,7 @@ const window = spawn(join(target, "debug", process.platform === "win32" ? "rough
 writeFileSync(pids, `${process.pid}\n${window.pid}\n`);
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => window.kill());
 window.on("error", (e) => stop(`The app did not start: ${e.message}`));
-window.on("exit", (code) => process.exit(code ?? 0));
+window.on("exit", (code) => {
+  if (pickedReal()) console.warn(`That run used the real checkout, ${repo}. Look at CLAUDE.md and .roughlythis there.`);
+  process.exit(code ?? 0);
+});
