@@ -26,6 +26,7 @@ const PRODUCT_MIGRATIONS: &[&str] = &[
     include_str!("product_003.sql"),
     include_str!("product_004.sql"),
     include_str!("product_005.sql"),
+    include_str!("product_006.sql"),
 ];
 
 pub struct Store {
@@ -221,6 +222,14 @@ impl Store {
                 })
             },
         )
+    }
+
+    /// What the founder has said about a record, newest last.
+    pub fn said(&self, product_id: &str, about: &str) -> Result<Vec<String>> {
+        let messages = self.messages(product_id, about)?;
+        let mut said: Vec<String> = messages.into_iter().filter(|m| m.role == "user").map(|m| m.content).rev().take(10).collect();
+        said.reverse();
+        Ok(said)
     }
 
     pub fn add_message(

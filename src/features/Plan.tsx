@@ -1,9 +1,11 @@
-import { ArrowLeft, Check, Copy, X } from "lucide-react";
+import { ArrowLeft, Check, Copy, Inbox, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { Board, Frame, Idea, RoadmapItem } from "../api";
+import type { Board, Frame, Idea, Progress, RoadmapItem } from "../api";
 import { useAction, useData, useJob, useReview, useUi } from "../state";
 import { Area, Button, JobStatus, Notice, Page, Section } from "../ui";
 import { FrameView, pins } from "./FrameView";
+import { FolderNote, Sent, setUpNote } from "./Inbox";
+import { pictures } from "./picture";
 import { ReviewStatus, SIZES, Why } from "./Review";
 
 export function Plan({ product }: { product: string }) {
@@ -269,10 +271,25 @@ function Enlarged({ frames, current, onGo, onClose, onAsk }: { frames: Frame[]; 
 
 function Handoff({ product, item, handoff }: { product: string; item: RoadmapItem; handoff: NonNullable<RoadmapItem["handoff"]> }) {
   const { act } = useAction(product);
-  const { setJob } = useUi();
+  const { setJob, setNote } = useUi();
   const [text, setText] = useState(handoff.prompt);
   const [copied, setCopied] = useState(false);
+  const [sending, setSending] = useState(false);
   const edited = text !== handoff.prompt;
+  // The agent moves its work around outside the app, so this one is looked at again.
+  const sent = useData<Record<string, Progress>>(product, "list_inbox", {}, 5000).data?.[item.id];
+
+  async function send() {
+    setSending(true);
+    const drawn = await pictures(item.frames);
+    // The folder if its CLAUDE.md changed, true if it did not, undefined if nothing was sent.
+    const done = await act<string | true>("send_to_inbox", { id: item.id, handoff: handoff.id, prompt: text, pictures: drawn });
+    setSending(false);
+    if (done === undefined) return;
+    const missing = item.frames.length - drawn.length;
+    const note = [setUpNote(done), missing > 0 && `${missing} of ${item.frames.length} wireframes could not be made into pictures. Claude Code got them as text.`].filter(Boolean).join(" ");
+    if (note) setNote(product, note);
+  }
 
   async function copy() {
     try {
@@ -293,10 +310,15 @@ function Handoff({ product, item, handoff }: { product: string; item: RoadmapIte
         <div className="flex gap-2">
           {edited && <Button onClick={() => setText(handoff.prompt)}>Discard edits</Button>}
           {edited && <Button onClick={() => act("edit_prompt", { id: item.id, revision: item.revision, prompt: text })}>Save edits</Button>}
-          <Button primary disabled={!text.trim()} onClick={copy}>{copied ? <Check size={15} /> : <Copy size={15} />} {copied ? "Copied" : "Copy prompt"}</Button>
+          <Button disabled={!text.trim()} onClick={copy}>{copied ? <Check size={15} /> : <Copy size={15} />} {copied ? "Copied" : "Copy prompt"}</Button>
+          <Button primary disabled={!text.trim() || sending} onClick={send}><Inbox size={15} /> {sending ? "Sending" : sent ? "Send again" : "Send to Claude Code"}</Button>
         </div>
       }
     >
+      <div className="mb-2 space-y-2 empty:hidden">
+        <FolderNote product={product} />
+        {sent && <Sent product={product} item={item} sent={sent} />}
+      </div>
       {handoff.stale && <div className="mb-2"><Notice>This was written before the latest change. Redraft before using it.</Notice></div>}
       <Area rows={10} aria-label="Prompt" value={text} onChange={(e) => setText(e.target.value)} className="font-mono text-[13px] leading-relaxed" />
     </Section>

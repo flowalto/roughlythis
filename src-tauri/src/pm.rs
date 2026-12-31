@@ -416,14 +416,6 @@ impl Pm<'_> {
         self.store.propose_priorities(product, &answer.priorities)
     }
 
-    /// What the founder has said about a record, newest last.
-    fn said(&self, product: &str, about: &str) -> Result<Vec<String>> {
-        let messages = self.store.messages(product, about)?;
-        let mut said: Vec<String> = messages.into_iter().filter(|m| m.role == "user").map(|m| m.content).rev().take(10).collect();
-        said.reverse();
-        Ok(said)
-    }
-
     /// Judges the ideas together, adds the PM's own and lays out the plan. `because`
     /// is what prompted it: something the founder said, or what changed in the code.
     pub async fn review(&self, product: &str, because: &str) -> Result<()> {
@@ -439,9 +431,9 @@ impl Pm<'_> {
         let items = self.store.roadmap(product)?;
         let mut listed = vec![];
         for i in &open {
-            let mut said = self.said(product, &i.id)?;
+            let mut said = self.store.said(product, &i.id)?;
             if let Some(item) = &i.item_id {
-                said.extend(self.said(product, item)?);
+                said.extend(self.store.said(product, item)?);
             }
             listed.push(json!({
                 "id": i.id, "from": if i.origin == "pm" { "you" } else { "founder" }, "title": i.title, "written": i.original,
@@ -466,7 +458,7 @@ impl Pm<'_> {
                 ("set-aside", json!(set_aside)),
                 ("done", json!(done)),
                 ("current-plan", json!({"headline": board.headline, "milestones": board.milestones, "founderTasks": their_tasks})),
-                ("founder-said-in-general", json!(self.said(product, product)?)),
+                ("founder-said-in-general", json!(self.store.said(product, product)?)),
                 ("why-now", json!(because)),
             ],
             "Judge every idea marked judgeThis, add your own and lay out the plan. `open-ideas` is in the order the founder cares about. Keep what still holds from the current plan, so that it only moves for a reason.",
@@ -488,9 +480,9 @@ impl Pm<'_> {
     async fn draft_plan(&self, product: &str, item_id: &str, revision: i64) -> Result<()> {
         let item = self.store.roadmap_item(product, item_id)?;
         let idea = item.idea_id.as_deref().map(|id| self.store.idea(product, id)).transpose()?;
-        let mut said = self.said(product, item_id)?;
+        let mut said = self.store.said(product, item_id)?;
         if let Some(idea) = &idea {
-            said.extend(self.said(product, &idea.id)?);
+            said.extend(self.store.said(product, &idea.id)?);
         }
         let staged = self.stage_sources(product).await?;
         let prompt = self.compose(

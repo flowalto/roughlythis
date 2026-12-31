@@ -27,6 +27,8 @@ pub struct Source {
     pub reads: String,
     /// Folders the founder left out.
     pub skip: Vec<String>,
+    /// Where the coding agent works, and so where its inbox is. One source at most.
+    pub main: bool,
     pub last_scan: Option<Scan>,
     /// When the baseline in use was taken; survives later failed scans.
     pub baseline_at: Option<String>,
@@ -414,7 +416,8 @@ impl Store {
         let found = rows(
             &db,
             "SELECT s.*, (SELECT id FROM scans WHERE source_id=s.id ORDER BY started_at DESC, rowid DESC LIMIT 1) AS last_scan_id,
-                    (SELECT finished_at FROM scans WHERE id=s.baseline_scan_id) AS baseline_at
+                    (SELECT finished_at FROM scans WHERE id=s.baseline_scan_id) AS baseline_at,
+                    EXISTS(SELECT 1 FROM product WHERE main_source=s.id) AS main
              FROM sources s ORDER BY s.created_at",
             [],
             |r| {
@@ -428,6 +431,7 @@ impl Store {
                         git_ref: r.get("ref")?,
                         reads: r.get("reads")?,
                         skip: serde_json::from_str(&r.get::<_, String>("skip")?).unwrap_or_default(),
+                        main: r.get("main")?,
                         last_scan: None,
                         baseline_at: r.get("baseline_at")?,
                     },
@@ -498,6 +502,11 @@ impl Store {
         if find_repo(&self.sources(product_id)?, repo).is_none() {
             self.product_db(product_id)?.execute("UPDATE sources SET repo=?2, ref=NULL WHERE id=?1", params![id, repo])?;
         }
+        Ok(())
+    }
+
+    pub fn set_main_source(&self, product_id: &str, id: &str) -> Result<()> {
+        self.product_db(product_id)?.execute("UPDATE product SET main_source=?1", [id])?;
         Ok(())
     }
 

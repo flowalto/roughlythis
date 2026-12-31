@@ -43,6 +43,17 @@ pub struct RoadmapItem {
     pub handoff: Option<Handoff>,
 }
 
+/// Where an item was last left for the coding agent. How far it has got is for
+/// `inbox::find` to say.
+#[derive(Debug)]
+pub struct Sent {
+    pub item: String,
+    pub folder: String,
+    pub at: String,
+    /// The plan or the prompt changed after it was sent.
+    pub changed: bool,
+}
+
 /// The PM's draft of one item.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -378,6 +389,32 @@ impl Store {
         tx.execute("UPDATE handoffs SET copied_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1", [id])?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Records what was left for the coding agent, and in which directory. Like copying,
+    /// it keeps the text that was sent and says nothing about the work being done.
+    pub fn mark_sent(&self, product_id: &str, handoff_id: &str, sent: &str, folder: &str, at: &str) -> Result<()> {
+        let mut db = self.product_db(product_id)?;
+        let tx = db.transaction()?;
+        let (item, revision, saved): (String, i64, String) =
+            tx.query_row("SELECT roadmap_id,roadmap_revision,prompt FROM handoffs WHERE id=?1", [handoff_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let id = if sent == saved { handoff_id.to_string() } else { write_handoff(&tx, &item, revision, sent)? };
+        tx.execute("UPDATE handoffs SET folder=?2, sent_at=?3 WHERE id=?1", [id.as_str(), folder, at])?;
+        log_decision(&tx, Decision { target: &item, revision: Some(revision), authority: "founder", action: "sent to the coding agent", after: Some(folder.into()), ..Default::default() })?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The last thing sent for each item.
+    pub fn sent(&self, product_id: &str) -> Result<Vec<Sent>> {
+        rows(
+            &self.product_db(product_id)?,
+            "SELECT h.roadmap_id, h.folder, h.sent_at,
+                    h.roadmap_revision<>m.revision OR h.id<>(SELECT id FROM handoffs WHERE roadmap_id=m.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
+             FROM roadmap_items m JOIN handoffs h ON h.id=(SELECT id FROM handoffs WHERE roadmap_id=m.id AND folder IS NOT NULL ORDER BY sent_at DESC LIMIT 1)",
+            [],
+            |r| Ok(Sent { item: r.get(0)?, folder: r.get(1)?, at: r.get(2)?, changed: r.get(3)? }),
+        )
     }
 
     /// The founder looked at the flagged change and the plan stands.

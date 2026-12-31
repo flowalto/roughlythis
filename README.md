@@ -1,12 +1,12 @@
 # Roughly This
 
-A local desktop product manager for founders who already use a coding agent. Drop in half-formed ideas. It reads your product, ranks your ideas alongside its own, lays out a plan and sketches every screen that would change. You change what you disagree with, and the last button is **Copy prompt**.
+A local desktop product manager for founders who already use a coding agent. Drop in half-formed ideas. It reads your product, ranks your ideas alongside its own, lays out a plan and sketches every screen that would change. You change what you disagree with, then send the work to your coding agent's inbox.
 
 There are no Roughly This servers. Your data stays in SQLite on your computer. The thinking is done by your own Claude Code, which sends the material for each request to Anthropic.
 
 ## Status
 
-Early. The main flow works on Windows: create a product, scan a local folder, correct what the scan got wrong, add ideas, get them ranked and planned, move or refuse what you disagree with, see the storyboard for an item, copy its prompt, and rescan after the code changes.
+Early. The main flow works on Windows: create a product, scan a local folder, correct what the scan got wrong, add ideas, get them ranked and planned, move or refuse what you disagree with, see the storyboard for an item, send it to Claude Code or copy its prompt, and rescan after the code changes.
 
 Not built yet: Home, Customers and document intake, the Architecture tab, automatic refresh, comparing returned work with the plan, removing a source, and a tested installer.
 
@@ -48,15 +48,24 @@ Roughly This is its own example.
 3. Open Ideas. The PM starts on its first plan by itself. Add "Let me paste a screenshot as an idea" while it works, and it looks again when it is done.
 4. **Up next** lists what is in the plan, in rough order. Drag an idea there to change when it happens. Choose any idea to see why the PM ranked it where it did. Drag yours into the order you care about, choose **I like it** on one of the PM's, or **Set aside** what you don't want.
 5. In Plan, drag an item to another milestone. It stays where you put it, and the PM plans around it.
-6. Open an item to get its storyboard. Enlarge a frame, choose **Change this** and say what is wrong, then **Copy prompt**.
+6. Open an item to get its storyboard. Enlarge a frame, choose **Change this** and say what is wrong, then **Send to Claude Code**.
 7. In Product > User Interface, select the Ideas screen and tell the PM what it got wrong. Restart the app: the correction is still there.
-8. Give the prompt to your coding agent. When it has built the change, choose **Refresh** in Sources. What the PM knows about the product updates, plans that rested on what changed ask for another look, and the PM reviews the whole plan.
+8. Start Claude Code in your checkout and tell it "I dropped something in your inbox." The item shows when it has been picked up, and what Claude Code wrote when it finished. Then choose **Refresh** in Sources. What the PM knows about the product updates, plans that rested on what changed ask for another look, and the PM reviews the whole plan.
 
 ## Folders and GitHub
 
 Add a folder, a GitHub repository, or both. A checkout and its repository become one source whichever you add first. Sources shows how the two differ: commits only on one side, the files they touch and uncommitted work. The PM reads one copy, the folder unless you choose GitHub.
 
-GitHub is read with the login your GitHub CLI already has. Public repositories work without one. Your checkout is never fetched into, pulled or changed: comparisons happen in a cache in the app's own data folder.
+GitHub is read with the login your GitHub CLI already has. Public repositories work without one. Your checkout is never fetched into or pulled: comparisons happen in a cache in the app's own data folder.
+
+## Your coding agent's inbox
+
+One folder is the main one: where Claude Code works. The first folder you add becomes it, and you can choose another in Sources. Roughly This writes two things there and nothing else:
+
+- a short section in `CLAUDE.md`, between two `roughly-this` comments, that says where the inbox is. The rest of the file is never touched, and if the comments are damaged the file is left alone. Commit it, so that worktrees have it too.
+- `.roughlythis/`, which Git ignores.
+
+**Send to Claude Code** leaves one folder in `.roughlythis/inbox/` with the prompt, the background, and the wireframes as pictures. Claude Code moves it to `active/` when it starts and to `done/` when it finishes, with a `result.md` that the app shows you. It claims the folder before moving it, so two sessions cannot take the same item. Worktrees use the inbox in the main checkout, which Claude Code asks your permission to reach. Start it with `claude --add-dir <main checkout>` to allow that once.
 
 Untick folders that are not your product, such as samples or test data.
 
@@ -70,6 +79,7 @@ Untick folders that are not your product, such as samples or test data.
 | `src-tauri/src/scan.rs` | Finds permitted files, detects changes and stages a temporary copy for Claude to read |
 | `src-tauri/src/agent.rs` | The only code that knows about the Claude Code CLI |
 | `src-tauri/src/pm.rs` | Gathers context, asks for a structured answer and validates it |
-| `prompts/` | The PM's default instructions, editable in Settings |
+| `src-tauri/src/inbox.rs` | Leaves work for the coding agent, and is the only code that writes in your folder |
+| `prompts/` | The PM's default instructions, editable in Settings. `prompts/inbox/` is what the coding agent is told |
 
 Claude never reads your checkout directly. It gets a temporary copy without ignored files, hidden files, dependencies, build output or files that look like credentials. It runs without a shell, edit tools, your plugins or your MCP servers. Reviews may search the web.

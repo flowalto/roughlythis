@@ -3,6 +3,7 @@
 //! exclusions are enforced here and not left to a prompt.
 
 use crate::error::{Error, Result};
+use crate::inbox;
 use crate::process;
 use crate::store::Manifest;
 use ignore::WalkBuilder;
@@ -135,6 +136,12 @@ fn walk(root: &Path, skip: Vec<PathBuf>, stage: Option<&Path>, mut survey: Surve
         if bytes.iter().take(8000).any(|b| *b == 0) {
             continue; // binary
         }
+        let bytes = if name.eq_ignore_ascii_case("CLAUDE.md") {
+            let Some(theirs) = inbox::founders_part(bytes) else { continue };
+            theirs
+        } else {
+            bytes
+        };
         if survey.manifest.len() == MAX_FILES {
             survey.gaps.push(format!("Only the first {MAX_FILES} files were read. Choose a narrower folder to cover the rest."));
             break;

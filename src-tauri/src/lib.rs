@@ -2,6 +2,7 @@ pub mod agent;
 mod commands;
 pub mod error;
 pub mod frames;
+pub mod inbox;
 pub mod pm;
 mod process;
 pub mod prompts;
@@ -49,6 +50,9 @@ pub fn run() {
             commands::github_account,
             commands::compare_source,
             commands::set_source,
+            commands::set_main_source,
+            commands::send_to_inbox,
+            commands::list_inbox,
             commands::scan_source,
             commands::get_knowledge,
             commands::correct_record,

@@ -5,6 +5,7 @@ import { type ReactNode, useState } from "react";
 import { type Copy, invoke, type Link, type ScanOutcome, type Source, type Survey, type Tip } from "../api";
 import { useAction, useData, useJob, useReview, useUi } from "../state";
 import { Badge, Button, JobStatus, Notice, Page, Section } from "../ui";
+import { FolderNote, setUpNote } from "./Inbox";
 import { RepoPicker } from "./RepoPicker";
 
 export const when = (iso: string | number | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never");
@@ -35,6 +36,7 @@ export function Sources({ product }: { product: string }) {
           />
         </div>
       )}
+      <div className="mb-4 empty:hidden"><FolderNote product={product} /></div>
       {sources.data?.length === 0 && !picking && (
         <p className="text-muted">No sources yet. Add the folder that holds your product, its GitHub repository, or both. The PM can then work from what exists today.</p>
       )}
@@ -45,11 +47,13 @@ export function Sources({ product }: { product: string }) {
 
 function AddFolder({ product, children }: { product: string; children: ReactNode }) {
   const { act } = useAction(product);
+  const setNote = useUi((s) => s.setNote);
   return (
     <Button
       onClick={async () => {
         const path = await open({ directory: true });
-        if (path) await act("add_source", { path });
+        const note = path && setUpNote(await act("add_source", { path }));
+        if (note) setNote(product, note);
       }}
     >
       <FolderOpen size={15} /> {children}
@@ -89,6 +93,7 @@ function SourceCard({ product, source }: { product: string; source: Source }) {
         </Button>
       </div>
       <Copies product={product} source={source} />
+      {!onlyOnGitHub(source) && <MainFolder product={product} source={source} />}
       <div className="mt-3 space-y-2">
         <JobStatus job={job} label="Scanning" />
         {switched && !job.running && <Notice>The last scan read the other copy. Refresh to bring the product pages in line with this one.</Notice>}
@@ -109,6 +114,30 @@ function SourceCard({ product, source }: { product: string; source: Source }) {
         </>
       )}
     </article>
+  );
+}
+
+/** Whether the coding agent gets its work here. */
+function MainFolder({ product, source }: { product: string; source: Source }) {
+  const { act } = useAction(product);
+  const setNote = useUi((s) => s.setNote);
+  if (source.main) {
+    return <p className="mt-3 text-[13px] text-muted"><Badge tone="brand">Main folder</Badge> Claude Code works here. What you send it goes to <span className="font-mono text-xs">.roughlythis/inbox</span>.</p>;
+  }
+  return (
+    <p className="mt-3 text-[13px] text-muted">
+      <button
+        type="button"
+        className="text-link underline"
+        onClick={async () => {
+          const note = setUpNote(await act("set_main_source", { id: source.id }));
+          if (note) setNote(product, note);
+        }}
+      >
+        Make this the main folder
+      </button>{" "}
+      if it is where Claude Code works. It gets an inbox here, and a short section in CLAUDE.md about how to use it.
+    </p>
   );
 }
 

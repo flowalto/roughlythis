@@ -5,11 +5,12 @@ import { useState } from "react";
 import { invoke, type Product } from "../api";
 import { useUi } from "../state";
 import { Area, Button, Mark, Notice } from "../ui";
+import { setUpNote } from "./Inbox";
 import { RepoPicker } from "./RepoPicker";
 
 export function NewProduct({ onClose, onCreated }: { onClose?: () => void; onCreated: () => void }) {
   const client = useQueryClient();
-  const { setProduct, go, setJob } = useUi();
+  const { setProduct, go, setJob, setNote } = useUi();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [folder, setFolder] = useState<string | null>(null);
@@ -22,7 +23,7 @@ export function NewProduct({ onClose, onCreated }: { onClose?: () => void; onCre
       const product = await invoke<Product>("create_product", { name, description });
       try {
         // The folder first: it is still useful if GitHub cannot be reached.
-        if (folder) await invoke("add_source", { product: product.id, path: folder });
+        if (folder) setNote(product.id, setUpNote(await invoke("add_source", { product: product.id, path: folder })));
         if (repo) await invoke("add_github_source", { product: product.id, repo });
       } catch (e) {
         // The product exists now. Its Sources page says what was refused and is where to fix it.
@@ -70,7 +71,8 @@ export function NewProduct({ onClose, onCreated }: { onClose?: () => void; onCre
           </div>
           {folder && <p className="mt-1.5 break-all text-[13px] text-muted">Folder: {folder}</p>}
           {repo && <p className="mt-1.5 break-all text-[13px] text-muted">GitHub: {repo}</p>}
-          {!folder && !repo && <p className="mt-1.5 text-[13px] text-muted">Add either or both. A folder and its GitHub repository are linked automatically. Nothing in them is ever modified.</p>}
+          {!folder && !repo && <p className="mt-1.5 text-[13px] text-muted">Add either or both. A folder and its GitHub repository are linked automatically.</p>}
+          {folder && <p className="mt-1.5 text-[13px] text-muted">Claude Code gets an inbox in this folder, and a short section in its CLAUDE.md about how to use it. Your code is never changed.</p>}
         </div>
         {picking && <RepoPicker onCancel={() => setPicking(false)} onPick={(picked) => { setRepo(picked); setPicking(false); }} />}
         <div className="flex gap-2">

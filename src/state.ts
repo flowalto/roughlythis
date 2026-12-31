@@ -21,6 +21,9 @@ type Ui = {
   asked: number;
   toggleChat: () => void;
   setJob: (key: string, job: Job | null) => void;
+  /** Something the app did in the founder's folder that they should know, by product. */
+  notes: Record<string, string>;
+  setNote: (product: string, note: string | null) => void;
 };
 
 export const useUi = create<Ui>((set) => ({
@@ -43,11 +46,27 @@ export const useUi = create<Ui>((set) => ({
       else delete jobs[key];
       return { jobs };
     }),
+  notes: {},
+  setNote: (product, note) =>
+    set((s) => {
+      const notes = { ...s.notes };
+      if (note) notes[product] = note;
+      else delete notes[product];
+      return { notes };
+    }),
 }));
 
-/** Reads one of the product's collections. Every key starts with the product id. */
-export function useData<T>(product: string, command: string, args: Record<string, unknown> = {}) {
-  return useQuery({ queryKey: [product, command, args], queryFn: () => invoke<T>(command, { product, ...args }) });
+/**
+ * Reads one of the product's collections. Every key starts with the product id.
+ * `every` is for what changes outside the app: milliseconds between looks.
+ */
+export function useData<T>(product: string, command: string, args: Record<string, unknown> = {}, every?: number) {
+  return useQuery({
+    queryKey: [product, command, args],
+    queryFn: () => invoke<T>(command, { product, ...args }),
+    refetchInterval: every ?? false,
+    refetchOnMount: every ? "always" : true,
+  });
 }
 
 /**

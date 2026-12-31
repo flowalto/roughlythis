@@ -27,7 +27,8 @@ export type Scan = {
 export type Copy = "local" | "github";
 export type Source = {
   id: string; kind: "git" | "folder"; path: string; purpose: string; repo: string | null; gitRef: string | null; reads: Copy; skip: string[];
-  lastScan: Scan | null; baselineAt: string | null;
+  /** Where the coding agent works and has its inbox. One source at most. */
+  main: boolean; lastScan: Scan | null; baselineAt: string | null;
 };
 export type Tip = { branch: string | null; commit: string };
 export type Link = {
@@ -66,6 +67,8 @@ export type RoadmapItem = {
   planStatus: "none" | "drafting" | "ready" | "failed"; needsReview: string | null; error: string | null; revision: number;
   frames: Frame[]; handoff: { id: string; prompt: string; copiedAt: string | null; stale: boolean } | null;
 };
+/** How an item sent to the coding agent is getting on. `changed` means the plan or prompt moved on after it was sent. */
+export type Progress = { state: "inbox" | "active" | "done"; result: string | null; sentAt: string; changed: boolean };
 export type Change =
   | { type: "correction"; correctionId: string; field: string; value: string; observed: string }
   // From before the PM judged ideas together. Still in old conversations.

@@ -109,6 +109,11 @@ impl Store {
         Ok(self.product_db(product_id)?.query_row("SELECT date('now','localtime')", [], |r| r.get(0))?)
     }
 
+    /// To the millisecond, so that times sort in the order things happened.
+    pub fn now(&self, product_id: &str) -> Result<String> {
+        Ok(self.product_db(product_id)?.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |r| r.get(0))?)
+    }
+
     pub fn board(&self, product_id: &str) -> Result<Board> {
         let db = self.product_db(product_id)?;
         let (headline, reviewed_at) = db.query_row("SELECT headline,reviewed_at FROM product", [], |r| Ok((r.get(0)?, r.get(1)?)))?;

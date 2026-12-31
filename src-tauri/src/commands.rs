@@ -3,6 +3,7 @@
 
 use crate::agent::{ClaudeCli, Connection};
 use crate::error::{Error, Result};
+use crate::inbox::{self, Picture, Progress};
 use crate::pm::{Pm, ScanOutcome, Target};
 use crate::prompts::{self, Prompt};
 use crate::repos::{self, Repos};
@@ -41,6 +42,16 @@ impl App {
             let _ = progress.send(step);
         });
         (Pm { store: &self.store, agent: &self.claude, repos: &self.repos, progress, cancel }, Running(self, job))
+    }
+
+    /// Makes a source's folder the one the coding agent gets its work in, and returns it
+    /// if its CLAUDE.md changed. A folder that cannot be set up is not chosen.
+    fn use_as_main(&self, product: &str, id: &str) -> Result<Option<String>> {
+        let source = self.store.source(product, id)?;
+        let folder = repos::folder(&source).ok_or_else(|| Error::user("This source has no folder on this computer yet."))?;
+        let changed = inbox::set_up(folder)?;
+        self.store.set_main_source(product, id)?;
+        Ok(changed.then_some(source.path))
     }
 }
 
@@ -93,12 +104,91 @@ pub async fn preview_source(app: S<'_>, product: String, source: String) -> Resu
     app.repos.read(&app.store.source(&product, &source)?, None).await
 }
 
-/// Adds a folder, joined to its GitHub repository if it has one.
+/// Adds a folder, joined to its GitHub repository if it has one. The first one is
+/// where the coding agent gets its inbox. Returns that folder if its CLAUDE.md changed.
 #[tauri::command]
-pub async fn add_source(app: S<'_>, product: String, path: String) -> Result<String> {
+pub async fn add_source(app: S<'_>, product: String, path: String) -> Result<Option<String>> {
     let folder = Path::new(&path);
     let kind = if scan::is_git(folder) { "git" } else { "folder" };
-    app.store.add_source(&product, kind, &path, repos::detect(folder).await.as_deref())
+    let id = app.store.add_source(&product, kind, &path, repos::detect(folder).await.as_deref())?;
+    // With several and none chosen, which one it is stays the founder's call.
+    if app.store.sources(&product)?.iter().filter(|s| repos::folder(s).is_some()).count() > 1 {
+        return Ok(None);
+    }
+    app.use_as_main(&product, &id).map_err(|e| Error::user(format!("The folder was added, but your coding agent's inbox was not. {e}")))
+}
+
+/// Moves the coding agent's inbox to this folder, for whatever is sent from now on.
+/// Returns the folder if its CLAUDE.md changed.
+#[tauri::command(async)]
+pub fn set_main_source(app: S, product: String, id: String) -> Result<Option<String>> {
+    app.use_as_main(&product, &id)
+}
+
+/// Leaves an item for the coding agent with everything it needs. Returns the folder if
+/// its CLAUDE.md changed, which a session that is already open will not have read.
+#[tauri::command(async)]
+pub fn send_to_inbox(app: S, product: String, id: String, handoff: String, prompt: String, pictures: Vec<Picture>) -> Result<Option<String>> {
+    let store = &app.store;
+    if prompt.trim().is_empty() {
+        return Err(Error::user("The prompt cannot be empty."));
+    }
+    let item = store.roadmap_item(&product, &id)?;
+    if item.handoff.as_ref().is_none_or(|h| h.id != handoff) {
+        return Err(Error::user("This plan changed while you were looking at it, so nothing was sent. Check it and send again."));
+    }
+    let sources = store.sources(&product)?;
+    let folders: Vec<&Source> = sources.iter().filter(|s| repos::folder(s).is_some()).collect();
+    let main = match (sources.iter().find(|s| s.main), folders.as_slice()) {
+        (Some(main), _) => main,
+        (None, [only]) => only,
+        (None, []) => return Err(Error::user("Your coding agent has no folder to find this in. Add the one it works in, in Sources.")),
+        (None, _) => return Err(Error::user("Choose the folder your coding agent works in first, in Sources.")),
+    };
+    let changed = app.use_as_main(&product, &main.id)?;
+    let folder = Path::new(&main.path);
+
+    let idea = item.idea_id.as_deref().map(|id| store.idea(&product, id)).transpose()?;
+    let mut said = idea.as_ref().map(|i| store.said(&product, &i.id)).transpose()?.unwrap_or_default();
+    said.extend(store.said(&product, &id)?);
+    let strategy = store.strategy(&product)?;
+    let sent = store.now(&product)?;
+    // New every time: an earlier copy of this item may be anywhere in the inbox.
+    let name = inbox::name(&item.title, &new_id("snt"));
+    let files = inbox::files(&inbox::Work {
+        item: &item,
+        idea: idea.as_ref(),
+        said: &said,
+        product: &strategy,
+        name: &name,
+        prompt: &prompt,
+        sent: &sent,
+        pictures: &pictures,
+    })?;
+    let before = store.sent(&product)?.into_iter().find(|s| s.item == id);
+    inbox::leave(folder, &name, &files)?;
+    if let Err(e) = store.mark_sent(&product, &handoff, &prompt, &name, &sent) {
+        inbox::withdraw(folder, &name);
+        return Err(e);
+    }
+    // One that nobody took is replaced. One that was taken stays with whoever has it.
+    // It may be in another folder, if the main one has changed since.
+    if let Some(before) = before {
+        folders.iter().for_each(|s| inbox::withdraw(Path::new(&s.path), &before.folder));
+    }
+    Ok(changed)
+}
+
+/// What was sent to the coding agent and where it is now, by item.
+#[tauri::command(async)]
+pub fn list_inbox(app: S, product: String) -> Result<HashMap<String, Progress>> {
+    let sources = app.store.sources(&product)?;
+    let found = app.store.sent(&product)?.into_iter().filter_map(|s| {
+        // Not only the main folder: it may have changed since this was sent.
+        let (state, result) = sources.iter().filter_map(repos::folder).find_map(|folder| inbox::find(folder, &s.folder))?;
+        Some((s.item, Progress { state, result, sent_at: s.at, changed: s.changed }))
+    });
+    Ok(found.collect())
 }
 
 #[tauri::command]

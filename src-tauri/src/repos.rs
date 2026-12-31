@@ -3,7 +3,7 @@
 //! for a source known only on GitHub it is not one.
 //!
 //! GitHub is read through a bare cache that belongs to the app, using the login
-//! the GitHub CLI already has. The founder's checkout is only ever read from: no
+//! the GitHub CLI already has. The founder's checkout is only read from here: no
 //! fetch, pull or configuration change happens in it.
 
 use crate::error::{Error, Result};
@@ -93,7 +93,8 @@ pub fn placeholder(repo: &str) -> String {
     format!("github.com/{repo}")
 }
 
-fn folder(source: &Source) -> Option<&Path> {
+/// The folder on this computer, for a source that has one.
+pub fn folder(source: &Source) -> Option<&Path> {
     let only_github = source.repo.as_ref().is_some_and(|repo| source.path == placeholder(repo));
     (!only_github).then(|| Path::new(&source.path))
 }
