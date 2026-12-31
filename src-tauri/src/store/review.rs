@@ -1,7 +1,7 @@
 //! The PM's judgement of every idea at once, and the plan that follows from it.
 //! What the founder decided always outlasts it.
 
-use super::{Decision, Idea, Store, ideas, log_decision, new_id, rows};
+use super::{Decision, Idea, Store, ideas, log_decision, new_id, roadmap, rows};
 use crate::error::Result;
 use rusqlite::{TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -40,7 +40,6 @@ pub struct FounderTask {
 pub struct PlannedMilestone {
     pub title: String,
     pub proof: String,
-    pub due: String,
     pub idea_ids: Vec<String>,
     pub founder_tasks: Vec<FounderTask>,
 }
@@ -58,7 +57,6 @@ pub struct Milestone {
     pub position: i64,
     pub title: String,
     pub proof: String,
-    pub due: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -72,7 +70,7 @@ pub struct Board {
 impl Review {
     /// What is wrong with this answer, in words the PM can act on. `asked` are the
     /// ideas it was told to judge; missing some is worth one more try, not a failure.
-    pub fn problems(&self, open: &[Idea], asked: &[String], today: &str, last_try: bool) -> Vec<String> {
+    pub fn problems(&self, open: &[Idea], asked: &[String], last_try: bool) -> Vec<String> {
         let mut found = vec![];
         let mut judged = BTreeSet::new();
         let mut own = 0;
@@ -102,13 +100,6 @@ impl Review {
                 found.push(format!("A milestone includes an unknown idea: {id}."));
             }
         }
-        let mut earlier = today;
-        for m in &self.milestones {
-            if m.due.as_str() < earlier {
-                found.push(format!("“{}” is due {}, which is before {earlier}.", m.title, m.due));
-            }
-            earlier = &m.due;
-        }
         found
     }
 }
@@ -122,18 +113,20 @@ impl Store {
         let db = self.product_db(product_id)?;
         let (headline, reviewed_at) = db.query_row("SELECT headline,reviewed_at FROM product", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let milestones = rows(&db, "SELECT * FROM milestones ORDER BY position", [], |r| {
-            Ok(Milestone { position: r.get("position")?, title: r.get("title")?, proof: r.get("proof")?, due: r.get("due")? })
+            Ok(Milestone { position: r.get("position")?, title: r.get("title")?, proof: r.get("proof")? })
         })?;
         Ok(Board { headline, reviewed_at, milestones })
     }
 
     /// Applies a checked review, or none of it. Everything is read again here, so
     /// whatever the founder did while the PM was thinking still stands: ideas set
-    /// aside stay aside, placed work stays placed and built work is not touched.
+    /// aside stay aside, placed work stays placed, in the founder's order, and built
+    /// work is not touched.
     pub fn apply_review(&self, product_id: &str, review: &Review, because: &str) -> Result<()> {
         let mut db = self.product_db(product_id)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let before = ideas::load(&tx, "WHERE i.status='inbox' ORDER BY i.rank IS NULL, i.rank, i.position", [])?;
+        let held = roadmap::held(&tx)?;
 
         // The PM's own ideas it no longer stands behind.
         for old in before.iter().filter(|i| !i.is_founders() && !i.pinned && !i.built) {
@@ -182,44 +175,54 @@ impl Store {
         tx.execute("DELETE FROM milestones", [])?;
         tx.execute("DELETE FROM roadmap_items WHERE kind='founder' AND pinned=0 AND built_at IS NULL", [])?;
         tx.execute("UPDATE roadmap_items SET milestone=NULL WHERE pinned=0 AND built_at IS NULL", [])?;
-        let mut position = 0;
+        let mut planned = vec![];
         for (index, m) in review.milestones.iter().enumerate() {
             let index = index as i64;
-            tx.execute("INSERT INTO milestones (position,title,proof,due) VALUES (?1,?2,?3,?4)", params![index, m.title, m.proof, m.due])?;
+            let mut here = vec![];
+            tx.execute("INSERT INTO milestones (position,title,proof) VALUES (?1,?2,?3)", params![index, m.title, m.proof])?;
             for wanted in &m.idea_ids {
                 let known = stored.iter().find(|(answer, _)| answer == wanted).map(|(_, id)| id.as_str());
                 let Some(id) = known.or_else(|| before.iter().find(|i| i.id == *wanted).map(|i| i.id.as_str())) else { continue };
-                position += 1;
                 let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM roadmap_items WHERE idea_id=?1)", [id], |r| r.get(0))?;
                 if exists {
                     // Once a plan is drafted its title belongs to the plan.
-                    tx.execute(
-                        "UPDATE roadmap_items SET milestone=?2, position=?3,
+                    let moved = rows(
+                        &tx,
+                        "UPDATE roadmap_items SET milestone=?2,
                            title=CASE WHEN plan_status='none' THEN (SELECT title FROM ideas WHERE id=?1) ELSE title END
-                         WHERE idea_id=?1 AND pinned=0 AND built_at IS NULL",
-                        params![id, index, position],
+                         WHERE idea_id=?1 AND pinned=0 AND built_at IS NULL RETURNING id",
+                        params![id, index],
+                        |r| r.get(0),
                     )?;
+                    here.extend(moved.into_iter().map(|item| (item, true)));
                 } else {
+                    let item = new_id("rmp");
                     tx.execute(
                         "INSERT INTO roadmap_items (id,idea_id,title,milestone,position,created_at)
-                         SELECT ?1,id,title,?3,?4,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM ideas WHERE id=?2",
-                        params![new_id("rmp"), id, index, position],
+                         SELECT ?1,id,title,?3,0,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM ideas WHERE id=?2",
+                        params![item, id, index],
                     )?;
+                    here.push((item, true));
                 }
             }
             for task in &m.founder_tasks {
-                position += 1;
+                let item = new_id("rmp");
                 // A task the founder has done or placed is not handed to them again.
-                tx.execute(
+                let added = tx.execute(
                     "INSERT INTO roadmap_items (id,kind,title,note,milestone,position,created_at)
-                     SELECT ?1,'founder',?2,?3,?4,?5,strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                     SELECT ?1,'founder',?2,?3,?4,0,strftime('%Y-%m-%dT%H:%M:%fZ','now')
                      WHERE NOT EXISTS(SELECT 1 FROM roadmap_items WHERE kind='founder' AND title=?2 COLLATE NOCASE)",
-                    params![new_id("rmp"), task.title, task.note, index, position],
+                    params![item, task.title, task.note, index],
                 )?;
+                if added > 0 {
+                    here.push((item, false));
+                }
             }
+            planned.push(here);
         }
         // The plan may now have fewer milestones than when something was placed or built.
         tx.execute("UPDATE roadmap_items SET milestone=?1 WHERE milestone>?1", [review.milestones.len() as i64 - 1])?;
+        roadmap::arrange(&tx, &held, planned)?;
         tx.execute("UPDATE product SET headline=?1, reviewed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')", [&review.headline])?;
         let product: String = tx.query_row("SELECT id FROM product", [], |r| r.get(0))?;
         log_decision(&tx, Decision {

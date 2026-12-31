@@ -5,8 +5,6 @@ import { Button, JobStatus } from "../ui";
 
 export const SIZES = { "": "", quick: "Quick", evening: "Evening", weekend: "Weekend" } as const;
 
-export const day = (iso: string) => new Date(`${iso}T12:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-
 /**
  * Where the PM's look at everything has got to. The first one starts by itself once
  * there is a product to look at, and only ever once: after a failure the founder

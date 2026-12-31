@@ -4,7 +4,7 @@ import type { Board, Frame, Idea, RoadmapItem } from "../api";
 import { useAction, useData, useJob, useReview, useUi } from "../state";
 import { Area, Button, JobStatus, Notice, Page, Section } from "../ui";
 import { FrameView, pins } from "./FrameView";
-import { day, ReviewStatus, SIZES, Why } from "./Review";
+import { ReviewStatus, SIZES, Why } from "./Review";
 
 export function Plan({ product }: { product: string }) {
   const items = useData<RoadmapItem[]>(product, "list_roadmap").data;
@@ -51,7 +51,6 @@ function Milestones({ product, items, board, ideas }: { product: string; items: 
             return (
               <section key={m.position} aria-label={m.title} {...zone(`m${m.position}`, m.position, null)} className={`rounded-lg bg-panel p-3 ${over === `m${m.position}` ? "outline-2 outline-brand" : ""}`}>
                 <h2 className="font-semibold">{m.title}</h2>
-                <p className="text-[13px] text-muted">By {day(m.due)}</p>
                 <p className="mb-2.5 text-[13px]"><b className="font-semibold">Proof:</b> {m.proof}</p>
                 <div className="space-y-2">
                   {mine.map((i) => (
@@ -93,17 +92,26 @@ function Waiting({ product, idea, board, drag }: { product: string; idea: Idea; 
 }
 
 /** When something happens, for a keyboard or a plan too tall to drag across. */
-function When({ product, id, title, milestone, board }: { product: string; id: string; title: string; milestone: number | null; board: Board }) {
+export function When({ product, id, title, milestone, board }: { product: string; id: string; title: string; milestone: number | null; board: Board }) {
   const { act } = useAction(product);
+  const name = `when-${id}`;
+  async function choose(value: string) {
+    await act("place", { id, milestone: value === "" ? null : Number(value), before: null });
+    // On Ideas this can move the idea to another table, taking the focused menu with it.
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.getElementById(name)?.focus();
+    });
+  }
   return (
     <select
+      id={name}
       aria-label={`When to do ${title}`}
       value={milestone ?? ""}
-      onChange={(e) => act("place", { id, milestone: e.target.value === "" ? null : Number(e.target.value), before: null })}
+      onChange={(e) => choose(e.target.value)}
       className="mt-1 block max-w-full rounded border border-line bg-white px-1.5 py-1 text-[13px]"
     >
       <option value="">Not now</option>
-      {board.milestones.map((m) => <option key={m.position} value={m.position}>By {day(m.due)}</option>)}
+      {board.milestones.map((m) => <option key={m.position} value={m.position}>{m.title}</option>)}
     </select>
   );
 }

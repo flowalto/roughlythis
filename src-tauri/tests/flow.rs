@@ -316,6 +316,158 @@ async fn a_moved_file_changes_references_only() {
     assert_eq!((now.id, now.audience.as_str(), now.refs[0].path.as_str()), (feature.id, "Administrators", "src/pages/Records.tsx"));
 }
 
+/// Scripts one review and runs it. Ideas are named by title: each milestone lists the
+/// ideas to build in it, and one that does not exist yet becomes the PM's own.
+async fn review(b: &Bench, product: &str, milestones: &[&[&str]], tasks: &[&str]) {
+    let open: Vec<_> = b.store.ideas(product).unwrap().into_iter().filter(|i| i.open && !i.built).collect();
+    let mut named: Vec<(String, String)> = open.into_iter().map(|i| (i.title, i.id)).collect();
+    for title in milestones.iter().copied().flatten() {
+        if !named.iter().any(|(t, _)| t == title) {
+            named.push((title.to_string(), format!("new_{}", named.len())));
+        }
+    }
+    let id = |title: &str| named.iter().find(|(t, _)| t == title).unwrap().1.clone();
+    let answer = json!({
+        "headline": "Prove it, then sell it",
+        "ideas": named.iter().map(|(title, id)| json!({"id": id, "title": title, "take": "Yes.", "reasons": [{"basis": "guess", "text": "It helps"}],
+            "against": "It takes time", "size": "quick", "recordIds": []})).collect::<Vec<_>>(),
+        "milestones": milestones.iter().enumerate().map(|(n, ideas)| json!({"title": format!("Milestone {}", n + 1), "proof": "Someone does it",
+            "ideaIds": ideas.iter().map(|t| id(t)).collect::<Vec<_>>(),
+            "founderTasks": if n == 0 { tasks.iter().map(|t| json!({"title": t, "note": "Ask"})).collect() } else { vec![] }})).collect::<Vec<_>>()
+    });
+    b.agent.then(|_| answer);
+    b.pm().review(product, "").await.unwrap();
+    assert_eq!(b.agent.pending(), 0);
+}
+
+#[tokio::test]
+async fn milestones_have_no_dates() {
+    let b = Bench::new();
+    let product = b.store.create_product("Cedar DNS", "").unwrap().id;
+    b.store.add_idea(&product, "Alpha").unwrap();
+    review(&b, &product, &[&["Alpha"], &["Bravo"]], &["Call Ann"]).await;
+    let state = |b: &Bench| json!([b.store.board(&product).unwrap(), b.store.roadmap(&product).unwrap(), b.store.ideas(&product).unwrap()]);
+    let good = state(&b);
+    assert_eq!(good[0]["milestones"], json!([
+        {"position": 0, "title": "Milestone 1", "proof": "Someone does it"}, {"position": 1, "title": "Milestone 2", "proof": "Someone does it"}
+    ]));
+
+    // An answer that has one anyway is sent back once, then refused.
+    let dated = |job: &Job| {
+        assert!(!job.schema.to_string().contains("\"due\""));
+        json!({"headline": "Dated", "ideas": [], "milestones": [{"title": "Soon", "proof": "It ships", "due": "2099-01-01", "ideaIds": [], "founderTasks": []}]})
+    };
+    b.agent.then(dated);
+    b.agent.then(move |job| {
+        assert!(job.prompt.contains("# Correct your answer") && job.prompt.contains("due"));
+        dated(job)
+    });
+    assert!(b.pm().review(&product, "").await.is_err());
+    assert_eq!(b.agent.pending(), 0);
+    assert_eq!(state(&b), good);
+}
+
+/// A database as version 4 left it, dates included.
+#[test]
+fn a_plan_with_dates_opens_without_them() {
+    let b = Bench::new();
+    let product = b.store.create_product("Cedar DNS", "").unwrap().id;
+    let path = b.data.join("products").join(&product).join("product.db");
+    std::fs::remove_file(&path).unwrap();
+    let old = rusqlite::Connection::open(&path).unwrap();
+    for sql in [
+        include_str!("../src/store/product.sql"),
+        include_str!("../src/store/product_002.sql"),
+        include_str!("../src/store/product_003.sql"),
+        include_str!("../src/store/product_004.sql"),
+    ] {
+        old.execute_batch(sql).unwrap();
+    }
+    old.execute_batch(
+        "PRAGMA user_version=4;
+         INSERT INTO product (id,name,description,created_at,headline,reviewed_at) VALUES ('prd_1','Cedar DNS','','2026-12-27','Prove it','2026-12-28');
+         INSERT INTO ideas (id,original,origin,title,status,position,created_at) VALUES ('ide_a','Alpha','founder','Alpha','inbox',1,'2026-12-27'), ('ide_b','Bravo','pm','Bravo','inbox',2,'2026-12-27');
+         INSERT INTO milestones (position,title,proof,due) VALUES (0,'One','Ann does it','2027-01-04'), (1,'Two','Bob does it','2027-01-17');
+         INSERT INTO roadmap_items (id,idea_id,title,position,created_at,milestone,pinned,story) VALUES
+           ('rmp_a','ide_a','Alpha',2,'2026-12-27',0,1,'As Ann'), ('rmp_b','ide_b','Bravo',1,'2026-12-27',1,0,'');
+         INSERT INTO roadmap_items (id,kind,title,note,position,created_at,milestone) VALUES ('rmp_c','founder','Call Ann','Ask',3,'2026-12-27',0);",
+    )
+    .unwrap();
+    let dump = |db: &rusqlite::Connection, sql: &str| -> Vec<Vec<rusqlite::types::Value>> {
+        let mut statement = db.prepare(sql).unwrap();
+        let width = statement.column_count();
+        statement.query_map([], |r| (0..width).map(|c| r.get(c)).collect()).unwrap().map(Result::unwrap).collect()
+    };
+    let (milestones, items) = ("SELECT position,title,proof FROM milestones ORDER BY position", "SELECT * FROM roadmap_items ORDER BY id");
+    let before = (dump(&old, milestones), dump(&old, items));
+    drop(old);
+
+    let board = serde_json::to_value(b.store.board(&product).unwrap()).unwrap();
+    assert_eq!(board, json!({"headline": "Prove it", "reviewedAt": "2026-12-28", "milestones": [
+        {"position": 0, "title": "One", "proof": "Ann does it"}, {"position": 1, "title": "Two", "proof": "Bob does it"}
+    ]}));
+    assert_eq!((listed(&b, &product, Some(0)), listed(&b, &product, Some(1))), (vec!["Alpha".into(), "Call Ann".into()], vec!["Bravo".to_string()]));
+    let now = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!((dump(&now, milestones), dump(&now, items)), before);
+    assert_eq!(dump(&now, "SELECT name FROM pragma_table_info('milestones')").len(), 3, "the date is gone");
+}
+
+/// Titles in one milestone as Plan lists them, or in Not now.
+fn listed(b: &Bench, product: &str, milestone: Option<i64>) -> Vec<String> {
+    b.store.roadmap(product).unwrap().into_iter().filter(|i| i.milestone == milestone).map(|i| i.title).collect()
+}
+
+#[tokio::test]
+async fn the_founders_order_survives_a_review() {
+    let mut b = Bench::new();
+    let product = b.store.create_product("Cedar DNS", "").unwrap().id;
+    for title in ["Alpha", "Bravo", "Charlie", "Delta", "Echo"] {
+        b.store.add_idea(&product, title).unwrap();
+    }
+    let item = |b: &Bench, title: &str| b.store.roadmap(&product).unwrap().into_iter().find(|i| i.title == title).unwrap().id;
+    let place = |b: &Bench, title: &str, milestone: i64, before: Option<&str>| {
+        b.store.place(&product, &item(b, title), Some(milestone), before.map(|t| item(b, t)).as_deref()).unwrap()
+    };
+    review(&b, &product, &[&["Alpha", "Bravo", "Charlie"], &["Delta", "Echo"]], &[]).await;
+    assert_eq!(listed(&b, &product, Some(0)), ["Alpha", "Bravo", "Charlie"]);
+
+    // First of what is left to build, below something built. The PM wants it second.
+    b.store.set_built(&product, &item(&b, "Alpha"), true).unwrap();
+    place(&b, "Charlie", 0, Some("Bravo"));
+    review(&b, &product, &[&["Bravo", "Charlie", "Fresh"], &["Delta", "Echo"]], &[]).await;
+    assert_eq!(listed(&b, &product, Some(0)), ["Alpha", "Charlie", "Bravo", "Fresh"], "placed first stays first");
+
+    // Two placed items keep their order, and the PM's order fills in after them.
+    place(&b, "Echo", 0, Some("Bravo"));
+    review(&b, &product, &[&["Newer", "Fresh", "Bravo"], &["Delta"]], &["Call Ann"]).await;
+    assert_eq!(listed(&b, &product, Some(0)), ["Alpha", "Charlie", "Echo", "Newer", "Fresh", "Bravo", "Call Ann"]);
+
+    // Something built keeps as many ideas ahead of it as it had.
+    b.store.set_built(&product, &item(&b, "Newer"), true).unwrap();
+    // Placed after more ideas than the next plan has: last, still behind the others.
+    place(&b, "Bravo", 0, None);
+    review(&b, &product, &[&[], &["Delta", "Fresh"]], &["Call Ann"]).await;
+    assert_eq!(listed(&b, &product, Some(0)), ["Alpha", "Charlie", "Echo", "Newer", "Call Ann", "Bravo"]);
+
+    // A placed idea that is set aside does not count, and comes back where it was.
+    let charlie = b.store.ideas(&product).unwrap().into_iter().find(|i| i.title == "Charlie").unwrap().id;
+    b.store.set_idea_open(&product, &charlie, false).unwrap();
+    review(&b, &product, &[&["Later"], &["Fresh", "Delta"]], &[]).await;
+    assert_eq!(listed(&b, &product, Some(0)), ["Alpha", "Echo", "Newer", "Bravo", "Later"]);
+    b.store.set_idea_open(&product, &charlie, true).unwrap();
+    assert_eq!(listed(&b, &product, Some(0)), ["Alpha", "Charlie", "Echo", "Newer", "Bravo", "Later"]);
+
+    // The second milestone goes away: what was placed in it follows everything here.
+    place(&b, "Delta", 1, Some("Fresh"));
+    review(&b, &product, &[&["Fresh", "Later"]], &[]).await;
+    let last = ["Alpha", "Charlie", "Echo", "Newer", "Bravo", "Fresh", "Later", "Delta"];
+    assert_eq!(listed(&b, &product, Some(0)), last);
+    b.reopen();
+    assert_eq!(listed(&b, &product, Some(0)), last);
+    assert!(b.store.place(&product, &item(&b, "Delta"), Some(1), None).is_err(), "that milestone is gone");
+    assert_eq!(listed(&b, &product, Some(0)), last, "a refused move changes nothing");
+}
+
 #[tokio::test]
 async fn undo_steps_back_one_correction() {
     let b = Bench::new();

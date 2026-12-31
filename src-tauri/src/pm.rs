@@ -165,7 +165,7 @@ fn review_schema() -> Value {
             "against": short(110), "size": {"enum": ["quick", "evening", "weekend"]}, "recordIds": list(text())
         }))),
         "milestones": few(object(json!({
-            "title": short(40), "proof": short(90), "due": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+            "title": short(40), "proof": short(90),
             "ideaIds": list(text()), "founderTasks": few(object(json!({"title": short(60), "note": short(110)})), 0, 2)
         })), 1, MAX_MILESTONES)
     }))
@@ -472,7 +472,7 @@ impl Pm<'_> {
             "Judge every idea marked judgeThis, add your own and lay out the plan. `open-ideas` is in the order the founder cares about. Keep what still holds from the current plan, so that it only moves for a reason.",
         )?;
         let review: Review =
-            self.ask_checked(prompt, review_schema(), staged.dir.path(), true, |r: &Review, last| r.problems(&open, &asked, &today, last)).await?;
+            self.ask_checked(prompt, review_schema(), staged.dir.path(), true, |r: &Review, last| r.problems(&open, &asked, last)).await?;
         self.store.apply_review(product, &review, because)
     }
 

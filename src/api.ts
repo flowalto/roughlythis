@@ -44,7 +44,7 @@ export type Idea = {
   id: string; original: string; origin: "founder" | "pm"; liked: boolean; title: string; take: string; reasons: Reason[]; against: string; size: Size; rank: number | null;
   open: boolean; judgedAt: string | null; itemId: string | null; milestone: number | null; pinned: boolean; built: boolean;
 };
-export type Milestone = { position: number; title: string; proof: string; due: string };
+export type Milestone = { position: number; title: string; proof: string };
 export type Board = { headline: string; reviewedAt: string | null; milestones: Milestone[] };
 export type FrameElement =
   | { kind: "heading" | "text"; text: string }

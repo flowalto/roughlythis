@@ -127,6 +127,77 @@ fn write_handoff(tx: &Transaction<'_>, item: &str, revision: i64, prompt: &str) 
     Ok(id)
 }
 
+/// Writes the order of the whole plan. Nothing else sets a position that lasts, so
+/// two items never share one.
+fn number(tx: &Transaction<'_>, order: &[String]) -> Result<()> {
+    for (position, id) in order.iter().enumerate() {
+        tx.execute("UPDATE roadmap_items SET position=?2 WHERE id=?1", params![id, position as i64])?;
+    }
+    Ok(())
+}
+
+/// An item a review may not move: the founder placed it, or it is built.
+pub(super) struct Held {
+    id: String,
+    milestone: i64,
+    /// Ideas still to build before it in its milestone. Only what is in Up next
+    /// counts, so nothing hidden there can push the founder's first one down.
+    ahead: usize,
+    counts: bool,
+}
+
+/// What holds its place in each milestone, in order. Read before a review changes anything.
+pub(super) fn held(tx: &Transaction<'_>) -> Result<Vec<Held>> {
+    let all = rows(
+        tx,
+        "SELECT m.id, m.milestone, m.pinned OR m.built_at IS NOT NULL, m.built_at IS NULL AND COALESCE(i.status='inbox',0)
+         FROM roadmap_items m LEFT JOIN ideas i ON i.id=m.idea_id WHERE m.milestone IS NOT NULL ORDER BY m.milestone, m.position, m.created_at",
+        [],
+        |r| Ok((Held { id: r.get(0)?, milestone: r.get(1)?, ahead: 0, counts: r.get(3)? }, r.get::<_, bool>(2)?)),
+    )?;
+    let (mut found, mut milestone, mut ahead) = (vec![], None, 0);
+    for (item, stays) in all {
+        if milestone != Some(item.milestone) {
+            (milestone, ahead) = (Some(item.milestone), 0);
+        }
+        let counts = item.counts as usize;
+        if stays {
+            found.push(Held { ahead, ..item });
+        }
+        ahead += counts;
+    }
+    Ok(found)
+}
+
+/// Orders the plan after a review. `planned` is what the review itself put in each
+/// milestone, never anything held, and whether each is an idea rather than a founder
+/// task. It fills in around what is held, which keeps its order and as many ideas ahead
+/// of it as before, or goes last if there are fewer. A milestone that is gone leaves
+/// what it held at the end of the last one.
+pub(super) fn arrange(tx: &Transaction<'_>, held: &[Held], planned: Vec<Vec<(String, bool)>>) -> Result<()> {
+    let last = planned.len() as i64 - 1;
+    let mut order: Vec<String> = vec![];
+    for (index, planned) in planned.into_iter().enumerate() {
+        let index = index as i64;
+        let mut rest = planned.into_iter();
+        let mut ahead = 0;
+        for h in held.iter().filter(|h| h.milestone.min(last) == index) {
+            let wanted = if h.milestone == index { h.ahead } else { usize::MAX };
+            while ahead < wanted && let Some((id, counts)) = rest.next() {
+                ahead += counts as usize;
+                order.push(id);
+            }
+            ahead += h.counts as usize;
+            order.push(h.id.clone());
+        }
+        order.extend(rest.map(|(id, _)| id));
+    }
+    let others: Vec<String> = rows(tx, "SELECT id FROM roadmap_items ORDER BY position, created_at", [], |r| r.get(0))?;
+    let others: Vec<String> = others.into_iter().filter(|id| !order.contains(id)).collect();
+    order.extend(others);
+    number(tx, &order)
+}
+
 impl Store {
     /// Everything on the plan, in order. Work for an idea that was set aside is
     /// left out until the idea comes back.
@@ -175,9 +246,7 @@ impl Store {
         let mut order: Vec<String> = rows(&tx, "SELECT id FROM roadmap_items WHERE id<>?1 ORDER BY position, created_at", [&item], |r| r.get(0))?;
         let at = before.and_then(|b| order.iter().position(|i| i == b)).unwrap_or(order.len());
         order.insert(at, item.clone());
-        for (position, other) in order.iter().enumerate() {
-            tx.execute("UPDATE roadmap_items SET position=?2 WHERE id=?1", params![other, position as i64])?;
-        }
+        number(&tx, &order)?;
         let after = milestone.map_or("not now".into(), |m| format!("milestone {}", m + 1));
         log_decision(&tx, Decision { target: &item, authority: "founder", action: "placed", after: Some(after), ..Default::default() })?;
         tx.commit()?;

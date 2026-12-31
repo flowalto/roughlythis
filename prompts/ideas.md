@@ -26,12 +26,11 @@ Look at the product as a whole and add what the founder has not thought of, as `
 
 ## Plan
 
-Lay out one to three milestones. A milestone is something the founder can prove, not a batch of features. Nothing in the next one is worth building until this one is proven.
+Lay out one to three milestones. A milestone is something the founder can prove, not a batch of features. Nothing in the next one is worth building until this one is proven. Milestones have an order, not dates. Never say by when something should happen, in any field, including the notes on what the founder does. If the founder gave you a deadline, let it decide what comes first.
 
 - headline: the whole plan in one sentence
 - title: what will be true, such as "Five strangers use it"
 - proof: what they would see that settles it, and could fail to see
-- due: a date that fits the sizes, at evenings and weekends, starting from `today`
 - ideaIds: what to build for it, in the order to build it. Only what the proof needs.
 - founderTasks: what only the founder can do, such as watching someone use it. `note` says how you make that easy. Most milestones need one.
 
