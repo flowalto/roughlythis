@@ -441,15 +441,23 @@ impl Store {
     }
 
     /// Records what was left for the coding agent, all of it or none. Like copying, it
-    /// keeps the text that was sent and says nothing about the work being done.
+    /// keeps the text that was sent and says nothing about the work being done. It also
+    /// places the item where it is, so that no review drops or moves work under way.
     pub fn mark_sent(&self, product_id: &str, left: &[Left<'_>], at: &str) -> Result<()> {
         let mut db = self.product_db(product_id)?;
-        let tx = db.transaction()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         for Left { handoff, prompt, folder } in left {
             let (item, revision, saved): (String, i64, String) =
                 tx.query_row("SELECT roadmap_id,roadmap_revision,prompt FROM handoffs WHERE id=?1", [handoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             let id = if *prompt == saved { handoff.to_string() } else { write_handoff(&tx, &item, revision, prompt)? };
             tx.execute("UPDATE handoffs SET folder=?2, sent_at=?3 WHERE id=?1", [id.as_str(), folder, at])?;
+            let placed = tx.execute(
+                "UPDATE roadmap_items SET pinned=1 WHERE id=?1 AND (idea_id IS NULL OR EXISTS(SELECT 1 FROM ideas WHERE id=idea_id AND status='inbox'))",
+                [&item],
+            )?;
+            if placed == 0 {
+                return Err(Error::user("One of these is no longer in the plan, so nothing was sent."));
+            }
             log_decision(&tx, Decision { target: &item, revision: Some(revision), authority: "founder", action: "sent to the coding agent", after: Some(folder.to_string()), ..Default::default() })?;
         }
         tx.commit()?;
