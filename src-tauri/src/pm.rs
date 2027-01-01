@@ -5,7 +5,8 @@ use crate::agent::{Agent, Job, Progress, misfits};
 use crate::error::{Error, Result};
 use crate::frames::{self, Frame};
 use crate::repos::Repos;
-use crate::store::{Idea, Knowledge, MAX_MILESTONES, Plan, PriorityDraft, Review, ScanProposal, Source, Store, correctable_fields};
+use crate::inbox;
+use crate::store::{Finished, Idea, Knowledge, MAX_MILESTONES, Plan, PriorityDraft, Review, ScanProposal, Source, Store, correctable_fields};
 use crate::{prompts, scan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -293,8 +294,12 @@ impl Pm<'_> {
     /// Current source for activities that may need to check something. An
     /// unavailable folder is reported to the agent instead of failing the task.
     async fn stage_sources(&self, product: &str) -> Result<Staged> {
+        self.stage_these(&self.store.sources(product)?).await
+    }
+
+    async fn stage_these(&self, sources: &[Source]) -> Result<Staged> {
         let mut staged = Staged { dir: self.stage()?, notes: vec![], read: vec![] };
-        for (index, source) in self.store.sources(product)?.iter().enumerate() {
+        for (index, source) in sources.iter().enumerate() {
             let name = format!("source-{}", index + 1);
             let survey = self.unless_cancelled(self.repos.read(source, Some(&staged.dir.path().join(&name)))).await?;
             let mut note = json!({"directory": null, "purpose": source.purpose, "foldersTheFounderLeftOut": source.skip});
@@ -471,6 +476,51 @@ impl Pm<'_> {
         let review: Review =
             self.ask_checked(prompt, review_schema(), staged.dir.path(), true, |r: &Review, last| r.problems(&open, &asked, last)).await?;
         self.store.apply_review(product, &review, because)
+    }
+
+    /// Looks on GitHub for finished work and takes it off the list. Returns what it took
+    /// off. Nothing new there means no model call, so this can run often.
+    pub async fn check_done(&self, product: &str) -> Result<Vec<String>> {
+        // What is on GitHub is what counts, whichever copy the PM reads otherwise.
+        let linked: Vec<Source> =
+            self.store.sources(product)?.into_iter().filter(|s| s.repo.is_some()).map(|s| Source { reads: "github".into(), ..s }).collect();
+        let (mut tips, mut commits) = (vec![], vec![]);
+        for source in &linked {
+            let (tip, found) = self.unless_cancelled(self.repos.history(source, source.checked_commit.as_deref())).await??;
+            tips.push((source.id.clone(), tip));
+            commits.extend(found);
+        }
+        let open: Vec<Idea> = self.store.ideas(product)?.into_iter().filter(|i| i.open && !i.built).collect();
+        if open.is_empty() || !commits.iter().any(|c| c.new) {
+            return self.store.take_off(product, &Finished { ideas: vec![] }, &commits, &tips);
+        }
+        let items = self.store.roadmap(product)?;
+        let sent = inbox::progress(self.store, product)?;
+        let mut listed = vec![];
+        for i in &open {
+            let item = items.iter().find(|m| Some(&m.id) == i.item_id.as_ref());
+            listed.push(json!({
+                "id": i.id, "title": i.title, "written": i.original, "mergedIntoIt": i.merged.iter().map(|m| &m.original).collect::<Vec<_>>(),
+                "founderSaid": self.store.said_of(product, i)?, "yourLastTake": i.take, "builds": item.map(|m| &m.builds),
+                "claudeCodeWrote": item.and_then(|m| sent.get(&m.id)).and_then(|p| p.result.as_ref()),
+                "founderSaysNotBuilt": item.and_then(|m| m.not_built_at.as_ref())
+            }));
+        }
+        let staged = self.stage_these(&linked).await?;
+        let prompt = self.compose(
+            &["personality", "done"],
+            &[("sources", json!(staged.notes)), ("open-ideas", json!(listed)), ("commits", json!(commits))],
+            "Find the open ideas that the new commits finished.",
+        )?;
+        let schema = object(json!({"ideas": few(object(json!({
+            "id": text(),
+            "parts": few(object(json!({"asked": short(160), "done": {"type": "boolean"}, "commits": list(text())})), 1, 12),
+            "why": short(160)
+        })), 0, 20)}));
+        let finished: Finished = self
+            .ask_checked(prompt, schema, staged.dir.path(), false, |f: &Finished, last| if last { vec![] } else { f.problems(&open, &commits) })
+            .await?;
+        self.store.take_off(product, &finished, &commits, &tips)
     }
 
     pub async fn plan(&self, product: &str, item_id: &str) -> Result<()> {

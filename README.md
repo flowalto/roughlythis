@@ -8,7 +8,7 @@ There are no Roughly This servers. Your data stays in SQLite on your computer. T
 
 Early. The main flow works on Windows: create a product, scan a local folder, correct what the scan got wrong, add ideas, get them ranked and planned, move or refuse what you disagree with, see the storyboard for an item, send it to Claude Code or copy its prompt, and rescan after the code changes.
 
-Not built yet: Home, Customers and document intake, the Architecture tab, automatic refresh, comparing returned work with the plan, removing a source, and a tested installer.
+Not built yet: Home, Customers and document intake, the Architecture tab, automatic refresh of what the PM knows about the product, removing a source, and a tested installer.
 
 ## Run it
 
@@ -51,6 +51,10 @@ Roughly This is its own example.
 6. Open an item to get its storyboard. Enlarge a frame, choose **Change this** and say what is wrong, then **Send to Claude Code**. To hand over several at once, or copy them as one prompt, choose **Send several** in Plan.
 7. In Product > User Interface, select the Ideas screen and tell the PM what it got wrong. Restart the app: the correction is still there.
 8. Start Claude Code in your checkout and tell it "I dropped something in your inbox." The item shows when it has been picked up, and what Claude Code wrote when it finished. Then choose **Refresh** in Sources. What the PM knows about the product updates, plans that rested on what changed ask for another look, and the PM reviews the whole plan.
+
+## Finished work
+
+The PM looks on GitHub for work that is finished and takes it off Ideas and Plan: when you open a product, when you come back to the window, every ten minutes while it is open, and when you choose **Look again** or **Plan again**. It reads the commits since its last look and the code they left. Something counts as finished only when every part you asked for is in commits on the default branch, so push before you expect it to go. You are told what went and why, and **Not done** puts it back. With nothing new on GitHub, Claude is not called.
 
 ## Folders and GitHub
 

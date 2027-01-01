@@ -3,6 +3,7 @@ import { Compass, FolderGit2, Lightbulb, Map as MapIcon, MessageSquare, Package,
 import { useEffect, useRef, useState } from "react";
 import { invoke, type Product } from "./api";
 import { Chat } from "./features/Chat";
+import { useDoneCheck } from "./features/Done";
 import { Ideas } from "./features/Ideas";
 import { NewProduct } from "./features/NewProduct";
 import { Plan } from "./features/Plan";
@@ -57,6 +58,7 @@ export function App() {
 function Workspace({ product, products, onAdd }: { product: string; products: Product[]; onAdd: () => void }) {
   const { view, go, setProduct, chatOpen, toggleChat } = useUi();
   const action = useAction(product);
+  useDoneCheck(product);
   const Page = view === "settings" ? null : PAGES[view];
   // Ideas open in place, in their table.
   const record = useUi((s) => (s.view === "ideas" ? null : s.open[s.view]));

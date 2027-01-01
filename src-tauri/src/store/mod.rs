@@ -1,12 +1,14 @@
 //! The only module that writes. One `app.db` registry plus one `product.db` per
 //! product, so records from two products can never meet in a query.
 
+mod done;
 mod ideas;
 mod knowledge;
 mod review;
 mod roadmap;
 mod strategy;
 
+pub use done::*;
 pub use ideas::*;
 pub use knowledge::*;
 pub use review::*;
@@ -28,6 +30,7 @@ const PRODUCT_MIGRATIONS: &[&str] = &[
     include_str!("product_005.sql"),
     include_str!("product_006.sql"),
     include_str!("product_007.sql"),
+    include_str!("product_008.sql"),
 ];
 
 pub struct Store {

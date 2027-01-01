@@ -32,6 +32,9 @@ pub struct Source {
     pub last_scan: Option<Scan>,
     /// When the baseline in use was taken; survives later failed scans.
     pub baseline_at: Option<String>,
+    /// The last commit on GitHub that was looked at for finished work, and when.
+    pub checked_commit: Option<String>,
+    pub checked_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -434,6 +437,8 @@ impl Store {
                         main: r.get("main")?,
                         last_scan: None,
                         baseline_at: r.get("baseline_at")?,
+                        checked_commit: r.get("checked_commit")?,
+                        checked_at: r.get("checked_at")?,
                     },
                     r.get::<_, Option<String>>("last_scan_id")?,
                 ))

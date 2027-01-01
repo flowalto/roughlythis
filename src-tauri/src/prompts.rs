@@ -11,6 +11,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("strategy", include_str!("../../prompts/strategy.md")),
     ("product-scan", include_str!("../../prompts/product-scan.md")),
     ("ideas", include_str!("../../prompts/ideas.md")),
+    ("done", include_str!("../../prompts/done.md")),
     ("roadmap", include_str!("../../prompts/roadmap.md")),
     ("handoff", include_str!("../../prompts/handoff.md")),
 ];

@@ -3,6 +3,7 @@ import { Fragment, type ReactNode, useState } from "react";
 import type { Board, Idea, RoadmapItem } from "../api";
 import { useAction, useData, useReview, useUi } from "../state";
 import { Button, Page } from "../ui";
+import { DoneNote, useLookAgain } from "./Done";
 import { Merging, SameWork } from "./Merge";
 import { When } from "./Plan";
 import { ReviewStatus, SIZES, Why } from "./Review";
@@ -15,6 +16,7 @@ export function Ideas({ product }: { product: string }) {
   const items = useData<RoadmapItem[]>(product, "list_roadmap").data;
   const board = useData<Board>(product, "get_board").data;
   const review = useReview(product);
+  const lookAgain = useLookAgain(product);
   const { act } = useAction(product);
   const go = useUi((s) => s.go);
   if (!ideas || !items || !board) return null;
@@ -48,8 +50,9 @@ export function Ideas({ product }: { product: string }) {
   };
 
   return (
-    <Page title="Ideas" wide actions={!review.running && open.length > 0 && <Button onClick={() => review.start("The founder asked for another look.")}>Look again</Button>}>
+    <Page title="Ideas" wide actions={!review.running && open.length > 0 && <Button onClick={() => lookAgain("The founder asked for another look.")}>Look again</Button>}>
       <Entry product={product} />
+      <DoneNote product={product} />
       <ReviewStatus product={product} />
       {next.length > 0 && (
         <Table

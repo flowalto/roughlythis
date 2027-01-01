@@ -5,6 +5,7 @@ import { useAction, useData, useJob, useReview, useUi } from "../state";
 import { Area, Button, JobStatus, Notice, Page, Section } from "../ui";
 import { FrameView, pins } from "./FrameView";
 import { FolderNote, progress, Sent, useSend } from "./Inbox";
+import { DoneNote, useLookAgain } from "./Done";
 import { Merging } from "./Merge";
 import { Handed, PickButton, PickCard, Picked, unpickable } from "./Picking";
 import { ReviewStatus, SIZES, Why } from "./Review";
@@ -23,6 +24,7 @@ export function Plan({ product }: { product: string }) {
 function Milestones({ product, items, board, ideas }: { product: string; items: RoadmapItem[]; board: Board; ideas: Idea[] }) {
   const { act } = useAction(product);
   const review = useReview(product);
+  const lookAgain = useLookAgain(product);
   const [dragged, setDragged] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const { picked, pick } = useUi();
@@ -37,7 +39,7 @@ function Milestones({ product, items, board, ideas }: { product: string; items: 
     picking && i.kind === "build" ? <PickCard item={i} why={unpickable(i, sent[i.id])} /> : <Card product={product} item={i} sent={sent[i.id]} fixed={picking} />;
   // Ideas that were never planned have no item yet; placing one gives it one.
   const unplanned = ideas.filter((i) => i.open && i.judgedAt && !i.itemId);
-  const earlier = items.filter((i) => i.milestone === null && i.builtAt);
+  const done = items.filter((i) => i.builtAt).sort((a, b) => b.builtAt!.localeCompare(a.builtAt!));
   const place = (milestone: number | null, before: string | null) => {
     if (dragged && dragged !== before) void act("place", { id: dragged, milestone, before });
     setDragged(null);
@@ -61,7 +63,7 @@ function Milestones({ product, items, board, ideas }: { product: string; items: 
       actions={!picking && (
         <>
           {items.some(canPick) && <PickButton />}
-          {!review.running && n > 0 && <Button onClick={() => review.start("The founder asked you to plan again around what they moved.")}>Plan again</Button>}
+          {!review.running && n > 0 && <Button onClick={() => lookAgain("The founder asked you to plan again around what they moved.")}>Plan again</Button>}
         </>
       )}
     >
@@ -69,12 +71,13 @@ function Milestones({ product, items, board, ideas }: { product: string; items: 
         <Handed />
         <FolderNote product={product} />
       </div>
+      <DoneNote product={product} />
       <ReviewStatus product={product} />
       {picking && <Picked product={product} items={chosen} />}
       {n > 0 && (
         <div className="grid items-start gap-3" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr)) minmax(0, ${n === 1 ? 0.5 : 0.65}fr)` }}>
           {board.milestones.map((m) => {
-            const mine = items.filter((i) => i.milestone === m.position);
+            const mine = items.filter((i) => i.milestone === m.position && !i.builtAt);
             const open = mine.filter(canPick).map((i) => i.id);
             return (
               <section key={m.position} aria-label={m.title} {...zone(`m${m.position}`, m.position, null)} className={`rounded-lg bg-panel p-3 ${over === `m${m.position}` ? "outline-2 outline-brand" : ""}`}>
@@ -83,10 +86,11 @@ function Milestones({ product, items, board, ideas }: { product: string; items: 
                 {picking && open.length > 0 && <Button aria-label={`Pick all in ${m.title}`} className="mb-2" onClick={() => pick([...new Set([...picked, ...open])])}>Pick all</Button>}
                 <div className="space-y-2">
                   {mine.map((i) => (
-                    <div key={i.id} {...(i.builtAt ? {} : drag(i.id))} {...zone(i.id, m.position, i.id)} className={over === i.id && dragged !== i.id ? "border-t-2 border-brand" : ""}>
+                    <div key={i.id} {...drag(i.id)} {...zone(i.id, m.position, i.id)} className={over === i.id && dragged !== i.id ? "border-t-2 border-brand" : ""}>
                       {card(i)}
                     </div>
                   ))}
+                  {!mine.length && done.some((i) => i.milestone === m.position) && <p className="text-muted">All done.</p>}
                 </div>
               </section>
             );
@@ -100,10 +104,10 @@ function Milestones({ product, items, board, ideas }: { product: string; items: 
           </section>
         </div>
       )}
-      {earlier.length > 0 && (
+      {done.length > 0 && (
         <details className="mt-6">
-          <summary className="cursor-pointer text-muted">Built outside these milestones ({earlier.length})</summary>
-          <div className="mt-2 grid grid-cols-3 gap-2">{earlier.map((i) => <Card key={i.id} product={product} item={i} />)}</div>
+          <summary className="cursor-pointer text-muted">Done ({done.length})</summary>
+          <div className="mt-2 grid grid-cols-3 items-start gap-2">{done.map((i) => <Card key={i.id} product={product} item={i} />)}</div>
         </details>
       )}
     </Page>
@@ -170,7 +174,7 @@ function Card({ product, item: i, sent, fixed }: { product: string; item: Roadma
       <span className="block font-semibold">{i.title}</span>
       <span className="block text-xs text-muted">{about}</span>
       {sent && !i.builtAt && <span className="mt-1 block text-xs font-medium">{progress(sent)}</span>}
-      {i.needsReview && <span className="mt-1 block text-xs font-medium text-warn">Something changed. Still right?</span>}
+      {i.needsReview && !i.builtAt && <span className="mt-1 block text-xs font-medium text-warn">Something changed. Still right?</span>}
       {frame && !i.builtAt && <span aria-hidden="true" className="mt-1.5 block h-24 overflow-hidden rounded border border-line"><FrameView frame={frame} scale={0.36} /></span>}
     </button>
   );
@@ -211,9 +215,10 @@ function Item({ product, item, board, idea }: { product: string; item: RoadmapIt
         {item.pinned && !item.builtAt && <button type="button" className="text-[13px] underline" onClick={() => act("unpin", { id: item.id })}>Let the PM decide when</button>}
       </div>
       <div className="space-y-2">
+        {item.builtWhy && <Notice tone="brand"><p>I took this off the list. {item.builtWhy} <span className="text-muted">({item.builtCommit?.slice(0, 7)})</span></p></Notice>}
         <JobStatus job={job} label="Drawing it up" />
         {item.error && !job.error && !job.running && <Notice tone="error">{item.error}</Notice>}
-        {item.needsReview && (
+        {item.needsReview && !item.builtAt && (
           <Notice>
             <p>Something changed since this was planned. Redraft it, or keep it if it still fits.</p>
             <details><summary className="cursor-pointer">What changed</summary><p className="mt-1">{item.needsReview}</p></details>

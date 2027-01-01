@@ -412,7 +412,10 @@ fn a_plan_with_dates_opens_without_them() {
     ]}));
     assert_eq!((listed(&b, &product, Some(0)), listed(&b, &product, Some(1))), (vec!["Alpha".into(), "Call Ann".into()], vec!["Bravo".to_string()]));
     let now = rusqlite::Connection::open(&path).unwrap();
-    assert_eq!((dump(&now, milestones), dump(&now, items)), before);
+    let mut kept = dump(&now, items);
+    // Columns added since then come last.
+    kept.iter_mut().for_each(|row| row.truncate(before.1[0].len()));
+    assert_eq!((dump(&now, milestones), kept), before);
     assert_eq!(dump(&now, "SELECT name FROM pragma_table_info('milestones')").len(), 3, "the date is gone");
 }
 

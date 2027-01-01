@@ -35,9 +35,25 @@ impl Drop for Running<'_> {
 }
 
 impl App {
+    /// None if this job is running already.
+    fn start_once(&self, job: String, progress: Channel<String>) -> Option<(Pm<'_>, Running<'_>)> {
+        let cancel = CancellationToken::new();
+        let mut jobs = self.jobs.lock().unwrap();
+        if jobs.contains_key(&job) {
+            return None;
+        }
+        jobs.insert(job.clone(), cancel.clone());
+        drop(jobs);
+        Some(self.working(job, progress, cancel))
+    }
+
     fn start(&self, job: String, progress: Channel<String>) -> (Pm<'_>, Running<'_>) {
         let cancel = CancellationToken::new();
         self.jobs.lock().unwrap().insert(job.clone(), cancel.clone());
+        self.working(job, progress, cancel)
+    }
+
+    fn working(&self, job: String, progress: Channel<String>, cancel: CancellationToken) -> (Pm<'_>, Running<'_>) {
         let progress = Arc::new(move |step| {
             let _ = progress.send(step);
         });
@@ -241,6 +257,19 @@ pub fn place(app: S, product: String, id: String, milestone: Option<i64>, before
 #[tauri::command]
 pub fn unpin(app: S, product: String, id: String) -> Result<()> {
     app.store.unpin(&product, &id)
+}
+
+/// Looks on GitHub for finished work and takes it off the list. One at a time for each
+/// product, whatever asks for it: a second one does nothing.
+#[tauri::command]
+pub async fn check_done(app: S<'_>, product: String, progress: Channel<String>) -> Result<Vec<String>> {
+    let Some((pm, _running)) = app.start_once(format!("check:{product}"), progress) else { return Ok(vec![]) };
+    pm.check_done(&product).await
+}
+
+#[tauri::command]
+pub fn seen_done(app: S, product: String) -> Result<()> {
+    app.store.seen_done(&product)
 }
 
 #[tauri::command]

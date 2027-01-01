@@ -20,6 +20,9 @@ pub const GITHUB: &str = "https://github.com";
 const READ_AGE: Duration = Duration::from_secs(60);
 const COMPARE_AGE: Duration = Duration::from_secs(600);
 const FETCH_LIMIT: Duration = Duration::from_secs(300);
+/// How many commits are looked at for finished work, unless more are new.
+const HISTORY: usize = 100;
+const MAX_HISTORY: usize = 300;
 
 pub struct Repos {
     root: PathBuf,
@@ -32,6 +35,19 @@ pub struct Repos {
 pub struct Tip {
     pub branch: Option<String>,
     pub commit: String,
+}
+
+/// One commit on the branch that counts.
+#[derive(Debug, Clone, Serialize)]
+pub struct Commit {
+    pub id: String,
+    /// Seconds since 1970.
+    #[serde(skip)]
+    pub at: i64,
+    /// Not there the last time somebody looked.
+    pub new: bool,
+    pub message: String,
+    pub files: Vec<String>,
 }
 
 /// How the two copies of a source stand against each other.
@@ -189,6 +205,37 @@ impl Repos {
             *files = names(&changed.unwrap_or_default());
         }
         link
+    }
+
+    /// The newest commit on GitHub and the recent ones up to it, newest first. All of
+    /// them are new if `since` is no longer in the history. An old copy will not do:
+    /// unless GitHub answers, this fails.
+    pub async fn history(&self, source: &Source, since: Option<&str>) -> Result<(String, Vec<Commit>)> {
+        let repo = source.repo.as_deref().ok_or_else(|| Error::user("This source is not linked to GitHub."))?;
+        self.refresh(repo, READ_AGE).await?;
+        let _turn = self.turn.lock().await;
+        let cache = self.cache(repo);
+        let tip = self.tip(&cache, source).await.ok_or_else(|| Error::user(format!("{repo} has no branch called {}.", source.git_ref.as_deref().unwrap_or("that"))))?.commit;
+        let failed = |e| Error::user(format!("The history of {repo} could not be read: {e}"));
+        let mut fresh = None;
+        if let Some(since) = since
+            && run(self.git(&cache).args(["merge-base", "--is-ancestor", since, &tip])).await.is_ok()
+        {
+            let listed = run(self.git(&cache).args(["rev-list", &format!("{since}..{tip}")])).await.map_err(failed)?;
+            fresh = Some(listed.lines().map(String::from).collect::<Vec<_>>());
+        }
+        // Some older ones as well: an idea is often finished in several pushes.
+        let count = fresh.as_ref().map_or(0, Vec::len).clamp(HISTORY, MAX_HISTORY).to_string();
+        let log = run(self.git(&cache).args(["log", "--format=%x1e%H%x1f%ct%x1f%B%x1f", "--name-only", "-n", &count, &tip])).await.map_err(failed)?;
+        let commits = log.split('\u{1e}').filter_map(|entry| {
+            let mut parts = entry.split('\u{1f}');
+            let id = parts.next()?.trim().to_string();
+            let at = parts.next()?.parse().ok()?;
+            let message = parts.next()?.trim().chars().take(1000).collect();
+            let files = parts.next()?.lines().filter(|l| !l.is_empty()).take(25).map(String::from).collect();
+            Some(Commit { new: fresh.as_ref().is_none_or(|f| f.contains(&id)), id, at, message, files })
+        });
+        Ok((tip, commits.collect()))
     }
 
     fn cache(&self, repo: &str) -> PathBuf {

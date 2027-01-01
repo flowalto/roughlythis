@@ -29,6 +29,8 @@ export type Source = {
   id: string; kind: "git" | "folder"; path: string; purpose: string; repo: string | null; gitRef: string | null; reads: Copy; skip: string[];
   /** Where the coding agent works and has its inbox. One source at most. */
   main: boolean; lastScan: Scan | null; baselineAt: string | null;
+  /** When GitHub was last looked at for finished work. */
+  checkedAt: string | null;
 };
 export type Tip = { branch: string | null; commit: string };
 export type Link = {
@@ -65,6 +67,8 @@ export type FrameElement =
 export type Frame = { key: string; name: string; kind: "existing" | "proposed"; goal: string; menu: string[]; active: string | null; elements: FrameElement[]; assumptions: string[] };
 export type RoadmapItem = {
   id: string; kind: "build" | "founder"; ideaId: string | null; title: string; note: string; size: Size; milestone: number | null; pinned: boolean; builtAt: string | null;
+  /** Set when the PM took it off the list. `builtSeen` is false until the founder has been told. */
+  builtWhy: string; builtCommit: string | null; builtSeen: boolean;
   story: string; builds: string[]; workedIf: string; stopIf: string; files: string[]; risk: string;
   planStatus: "none" | "drafting" | "ready" | "failed"; needsReview: string | null; error: string | null; revision: number;
   frames: Frame[]; handoff: { id: string; prompt: string; copiedAt: string | null; stale: boolean } | null;
