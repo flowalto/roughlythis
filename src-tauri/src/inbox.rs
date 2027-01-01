@@ -16,11 +16,17 @@ use crate::frames::{Element, Frame, FrameKind};
 use crate::repos;
 use crate::store::{Idea, Left, RoadmapItem, Source, Store, Strategy, new_id};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::ops::Range;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
+
+/// Held while work is sent or ideas are merged, so that neither can take an item away
+/// from the other halfway. Nothing that holds it calls anything else that takes it.
+static CHANGING: Mutex<()> = Mutex::new(());
 
 const START: &str = "<!-- roughly-this:start -->";
 const END: &str = "<!-- roughly-this:end -->";
@@ -193,6 +199,28 @@ pub fn find(folder: &Path, name: &str) -> Option<(&'static str, Option<String>)>
     })
 }
 
+/// What was sent to the coding agent and where it is now, by item.
+pub fn progress(store: &Store, product: &str) -> Result<HashMap<String, Progress>> {
+    let sources = store.sources(product)?;
+    let found = store.sent(product)?.into_iter().filter_map(|s| {
+        // Not only the main folder: it may have changed since this was sent.
+        let (state, result) = sources.iter().filter_map(repos::folder).find_map(|folder| find(folder, &s.folder))?;
+        Some((s.item, Progress { state, result, sent_at: s.at, changed: s.changed }))
+    });
+    Ok(found.collect())
+}
+
+/// Makes one idea part of another, unless the coding agent has it: that work would go
+/// on, or come back, with nothing in the plan to show it on.
+pub fn merge(store: &Store, product: &str, id: &str, into: &str) -> Result<()> {
+    let _changing = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+    let sent = progress(store, product)?;
+    if store.roadmap(product)?.iter().any(|i| i.idea_id.as_deref() == Some(id) && sent.contains_key(&i.id)) {
+        return Err(Error::user("This one was sent to Claude Code, so it has to stay. Merge the other one into it instead."));
+    }
+    store.merge_idea(product, id, into)
+}
+
 /// Makes a source's folder the one the coding agent gets its work in, and returns it
 /// if its CLAUDE.md changed. A folder that cannot be set up is not chosen.
 pub fn use_as_main(store: &Store, product: &str, id: &str) -> Result<Option<String>> {
@@ -215,6 +243,7 @@ pub struct Sending {
 /// Leaves one item or several for the coding agent, in the order of the plan: all of
 /// them, or none. Returns the folder if its CLAUDE.md changed.
 pub fn send(store: &Store, product: &str, items: &[Sending]) -> Result<Option<String>> {
+    let _changing = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
     let plan = store.roadmap(product)?;
     let mut sending = vec![];
     for s in items {
@@ -248,8 +277,10 @@ pub fn send(store: &Store, product: &str, items: &[Sending]) -> Result<Option<St
     let (mut works, mut left) = (vec![], vec![]);
     for (n, (_, _, item, s)) in sending.iter().enumerate() {
         let idea = item.idea_id.as_deref().map(|id| store.idea(product, id)).transpose()?;
-        let mut said = idea.as_ref().map(|i| store.said(product, &i.id)).transpose()?.unwrap_or_default();
-        said.extend(store.said(product, &item.id)?);
+        let said = match &idea {
+            Some(idea) => store.said_of(product, idea)?,
+            None => store.said(product, &item.id)?,
+        };
         let files = files(&Work {
             item,
             idea: idea.as_ref(),
@@ -376,6 +407,9 @@ fn files(work: &Work<'_>) -> Result<Files> {
             add("Why this", bullets(why) + &labelled(&[("Against it", &idea.against)]));
         }
         add(if idea.origin == "founder" { "The idea, in the founder's words" } else { "The idea" }, idea.original.clone());
+        for m in &idea.merged {
+            add(&format!("Also part of it{}: {}", if m.origin == "founder" { ", in the founder's words" } else { "" }, m.title), m.original.clone());
+        }
     }
     add("What the founder said about it", bullets(work.said.iter().map(|s| s.replace('\n', "\n  ")).collect()));
     add(&format!("The product: {}", product.name), [product.description.as_str(), product.overview.as_str()].join("\n\n"));

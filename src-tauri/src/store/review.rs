@@ -27,6 +27,9 @@ pub struct Judged {
     pub against: String,
     pub size: String,
     pub record_ids: Vec<String>,
+    /// Another idea in this answer, or an open one, that is the same work.
+    #[serde(default)]
+    pub same_as: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -170,6 +173,19 @@ impl Store {
                 )?;
             }
             stored.push((&judged.id, id));
+        }
+        // Only a suggestion, so one that makes no sense is dropped without a fuss. Two
+        // ideas never name each other.
+        for (_, id) in &stored {
+            tx.execute("UPDATE ideas SET same_as=NULL WHERE id=?1", [id])?;
+        }
+        for (judged, id) in &stored {
+            let named = review.ideas.iter().find(|j| j.id == *judged).and_then(|j| j.same_as.as_deref());
+            let other = named.and_then(|n| stored.iter().find(|(answer, _)| *answer == n).map(|(_, id)| id).or_else(|| before.iter().find(|i| i.id == n).map(|i| &i.id)));
+            tx.execute(
+                "UPDATE ideas SET same_as=(SELECT id FROM ideas WHERE id=?2 AND id<>?1 AND status='inbox' AND same_as IS NOT ?1) WHERE id=?1",
+                params![id, other],
+            )?;
         }
         // Ideas left out of a large review keep their order, after the ones in it.
         let rest = before.iter().filter(|i| i.rank.is_some() && !i.built && !stored.iter().any(|(_, id)| *id == i.id)).map(|i| &i.id);

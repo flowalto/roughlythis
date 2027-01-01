@@ -156,14 +156,19 @@ fn few(items: Value, min: usize, max: usize) -> Value {
 }
 
 fn review_schema() -> Value {
+    let mut idea = object(json!({
+        "id": {"type": "string", "description": "the idea's id, or new_1, new_2 and so on for one you are adding"},
+        "title": short(60), "take": short(110),
+        "reasons": few(object(json!({"basis": {"enum": ["you", "code", "document", "web", "guess"]}, "text": short(110)})), 1, 3),
+        "against": short(110), "size": {"enum": ["quick", "evening", "weekend"]}, "recordIds": list(text())
+    }));
+    idea["properties"]["sameAs"] = json!({
+        "type": ["string", "null"],
+        "description": "Only if this is the same work as another open idea, so that building that one would leave nothing to do here: the id of that idea, the one to keep. The founder decides whether to merge them."
+    });
     object(json!({
         "headline": short(100),
-        "ideas": list(object(json!({
-            "id": {"type": "string", "description": "the idea's id, or new_1, new_2 and so on for one you are adding"},
-            "title": short(60), "take": short(110),
-            "reasons": few(object(json!({"basis": {"enum": ["you", "code", "document", "web", "guess"]}, "text": short(110)})), 1, 3),
-            "against": short(110), "size": {"enum": ["quick", "evening", "weekend"]}, "recordIds": list(text())
-        }))),
+        "ideas": list(idea),
         "milestones": few(object(json!({
             "title": short(40), "proof": short(90),
             "ideaIds": list(text()), "founderTasks": few(object(json!({"title": short(60), "note": short(110)})), 0, 2)
@@ -434,17 +439,14 @@ impl Pm<'_> {
         let items = self.store.roadmap(product)?;
         let mut listed = vec![];
         for i in &open {
-            let mut said = self.store.said(product, &i.id)?;
-            if let Some(item) = &i.item_id {
-                said.extend(self.store.said(product, item)?);
-            }
             listed.push(json!({
                 "id": i.id, "from": if i.origin == "pm" { "you" } else { "founder" }, "title": i.title, "written": i.original,
-                "founderBacksIt": i.is_founders(), "founderSaid": said, "yourLastTake": i.take, "judgeThis": asked.contains(&i.id),
+                "mergedIntoIt": i.merged.iter().map(|m| &m.original).collect::<Vec<_>>(),
+                "founderBacksIt": i.is_founders(), "founderSaid": self.store.said_of(product, i)?, "yourLastTake": i.take, "judgeThis": asked.contains(&i.id),
                 "founderPutItIn": if i.pinned { json!(i.milestone.map_or("not now".into(), |m| format!("milestone {}", m + 1))) } else { Value::Null }
             }));
         }
-        let set_aside: Vec<Value> = closed.iter().filter(|i| !i.open).map(|i| json!({"title": i.title, "written": i.original})).collect();
+        let set_aside: Vec<Value> = closed.iter().filter(|i| !i.open && i.merged_into.is_none()).map(|i| json!({"title": i.title, "written": i.original})).collect();
         let done: Vec<Value> = items.iter().filter(|i| i.built_at.is_some()).map(|i| json!({"title": i.title, "on": i.built_at})).collect();
         let their_tasks: Vec<&String> = items.iter().filter(|i| i.kind == "founder" && i.built_at.is_none()).map(|i| &i.title).collect();
         let today = self.store.today(product)?;
@@ -483,10 +485,10 @@ impl Pm<'_> {
     async fn draft_plan(&self, product: &str, item_id: &str, revision: i64) -> Result<()> {
         let item = self.store.roadmap_item(product, item_id)?;
         let idea = item.idea_id.as_deref().map(|id| self.store.idea(product, id)).transpose()?;
-        let mut said = self.store.said(product, item_id)?;
-        if let Some(idea) = &idea {
-            said.extend(self.store.said(product, &idea.id)?);
-        }
+        let said = match &idea {
+            Some(idea) => self.store.said_of(product, idea)?,
+            None => self.store.said(product, item_id)?,
+        };
         let staged = self.stage_sources(product).await?;
         let prompt = self.compose(
             &["personality", "roadmap", "handoff", "ux"],
@@ -498,7 +500,7 @@ impl Pm<'_> {
                 ("idea-behind-it", json!(idea)),
                 ("founder-said", json!(said)),
             ],
-            "Plan this item. Confirm file paths in the source before naming them, and write them relative to the repository, without the source-N directory.",
+            "Plan this item. If ideas were `merged` into the one behind it, cover what each of them asked for. Confirm file paths in the source before naming them, and write them relative to the repository, without the source-N directory.",
         )?;
         let plan: Plan = self
             .ask_checked(prompt, plan_schema(), staged.dir.path(), false, |p: &Plan, _| {

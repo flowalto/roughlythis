@@ -159,7 +159,45 @@ fn number(tx: &Transaction<'_>, order: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// An item a review may not move: the founder placed it, or it is built.
+/// Gives an idea that is not in a milestone the place of one that is, so that merging
+/// them does not drop the work from the plan.
+pub(super) fn take_place(tx: &Transaction<'_>, from: &str, to: &str) -> Result<()> {
+    let first = |idea: &str| {
+        tx.query_row(
+            "SELECT id, milestone, pinned FROM roadmap_items WHERE idea_id=?1 AND built_at IS NULL ORDER BY milestone IS NULL, position, created_at LIMIT 1",
+            [idea],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, bool>(2)?)),
+        )
+        .optional()
+    };
+    let Some((left, Some(milestone), pinned)) = first(from)? else { return Ok(()) };
+    let item = match first(to)? {
+        Some((_, Some(_), _)) => return Ok(()),
+        Some((item, None, _)) => item,
+        None => {
+            let item = new_id("rmp");
+            tx.execute(
+                "INSERT INTO roadmap_items (id,idea_id,title,position,created_at) SELECT ?1,id,title,0,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM ideas WHERE id=?2",
+                [item.as_str(), to],
+            )?;
+            item
+        }
+    };
+    tx.execute("UPDATE roadmap_items SET milestone=?2, pinned=?3 WHERE id=?1", params![item, milestone, pinned])?;
+    let mut order: Vec<String> = rows(tx, "SELECT id FROM roadmap_items WHERE id<>?1 ORDER BY position, created_at", [&item], |r| r.get(0))?;
+    let at = order.iter().position(|i| *i == left).unwrap_or(order.len());
+    order.insert(at, item);
+    number(tx, &order)
+}
+
+/// Asks whether an idea's plan still fits, if it has one. Its prompt reads as out of
+/// date until the founder redrafts it or says that it stands.
+pub(super) fn question(tx: &Transaction<'_>, idea: &str, why: &str) -> Result<()> {
+    tx.execute("UPDATE roadmap_items SET needs_review=?2 WHERE idea_id=?1 AND built_at IS NULL AND plan_status='ready'", [idea, why])?;
+    Ok(())
+}
+
+/// An item a review may not move:the founder placed it, or it is built.
 pub(super) struct Held {
     id: String,
     milestone: i64,

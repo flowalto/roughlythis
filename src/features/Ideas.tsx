@@ -3,6 +3,7 @@ import { Fragment, type ReactNode, useState } from "react";
 import type { Board, Idea, RoadmapItem } from "../api";
 import { useAction, useData, useReview, useUi } from "../state";
 import { Button, Page } from "../ui";
+import { Merging, SameWork } from "./Merge";
 import { When } from "./Plan";
 import { ReviewStatus, SIZES, Why } from "./Review";
 
@@ -24,7 +25,7 @@ export function Ideas({ product }: { product: string }) {
   const waiting = open.filter((i) => i.milestone === null);
   const yours = waiting.filter((i) => i.origin === "founder" || i.liked);
   const pms = waiting.filter((i) => i.origin === "pm" && !i.liked).sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
-  const aside = ideas.filter((i) => !i.open);
+  const aside = ideas.filter((i) => !i.open && !i.mergedInto);
 
   // Up next has no order of its own. It is the Plan board, read milestone by milestone.
   const place = new Map(items.map((i, n) => [i.id, n]));
@@ -70,7 +71,7 @@ export function Ideas({ product }: { product: string }) {
                   <button type="button" onClick={(e) => { e.stopPropagation(); go("roadmap", i.itemId); }} className="text-left underline">
                     {board.milestones.find((m) => m.position === i.milestone)?.title}
                   </button>
-                  <Button aria-label={`Move ${i.title} back to ${home(i)}`} onClick={(e) => { e.stopPropagation(); void moveOut(i); }} className="mt-1.5 px-2 py-0.5 text-xs">Back to {home(i)}</Button>
+                  <Button small aria-label={`Move ${i.title} back to ${home(i)}`} onClick={(e) => { e.stopPropagation(); void moveOut(i); }} className="mt-1.5">Back to {home(i)}</Button>
                 </>
               ),
             },
@@ -134,6 +135,7 @@ const RANK: Column = {
 function Table({ product, board, title, hint, ideas, columns, put }: { product: string; board: Board; title: string; hint?: string; ideas: Idea[]; columns: Column[]; put?: Put }) {
   const { act } = useAction(product);
   const { open, go } = useUi();
+  const all = useData<Idea[]>(product, "list_ideas").data ?? [];
   const [dragged, setDragged] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const drop = (onto: number) => {
@@ -177,7 +179,7 @@ function Table({ product, board, title, hint, ideas, columns, put }: { product: 
                       </span>
                     ) : <button type="button" onClick={() => act("like_idea", { id: i.id, liked: true })} className="pl-1 text-[13px] text-muted underline hover:text-ink">I like it</button>}
                   </td>
-                  <td className="px-3 py-2"><button type="button" id={`idea-${i.id}`} aria-expanded={shown} onClick={(e) => { e.stopPropagation(); toggle(); }} className="line-clamp-3 text-left font-semibold">{i.title}</button></td>
+                  <td className="px-3 py-2"><button type="button" id={`idea-${i.id}`} aria-expanded={shown} onClick={(e) => { e.stopPropagation(); toggle(); }} className="line-clamp-3 text-left font-semibold">{i.title}</button><SameWork product={product} idea={i} ideas={all} /></td>
                   {columns.map((c) => <td key={c.name} className="px-3 py-2">{c.cell(i)}</td>)}
                 </tr>
                 {shown && <Detail product={product} board={board} idea={i} width={columns.length + 1} />}
@@ -200,6 +202,7 @@ function Detail({ product, board, idea: i, width }: { product: string; board: Bo
         {i.original.trim() !== i.title && <p className="whitespace-pre-wrap text-muted">{i.origin === "pm" ? "" : "You wrote: "}{i.original}</p>}
         <Why reasons={i.reasons} against={i.against} />
         {i.judgedAt && board.milestones.length > 0 && <When product={product} id={i.id} title={i.title} milestone={i.milestone} board={board} />}
+        <Merging product={product} idea={i} />
         <div className="flex gap-2">
           <Button onClick={() => ask({ id: i.id, label: `Ideas / ${i.title}`, focus: null })}>Push back</Button>
           {i.origin === "pm" && !i.liked && i.milestone !== null && <Button onClick={() => act("like_idea", { id: i.id, liked: true })}>I like it</Button>}

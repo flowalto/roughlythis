@@ -62,6 +62,8 @@ pub fn run() {
             commands::move_idea,
             commands::like_idea,
             commands::set_idea_open,
+            commands::merge_idea,
+            commands::split_idea,
             commands::review_product,
             commands::get_board,
             commands::list_roadmap,

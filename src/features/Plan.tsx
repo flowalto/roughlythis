@@ -5,6 +5,7 @@ import { useAction, useData, useJob, useReview, useUi } from "../state";
 import { Area, Button, JobStatus, Notice, Page, Section } from "../ui";
 import { FrameView, pins } from "./FrameView";
 import { FolderNote, progress, Sent, useSend } from "./Inbox";
+import { Merging } from "./Merge";
 import { Handed, PickButton, PickCard, Picked, unpickable } from "./Picking";
 import { ReviewStatus, SIZES, Why } from "./Review";
 
@@ -169,7 +170,7 @@ function Card({ product, item: i, sent, fixed }: { product: string; item: Roadma
       <span className="block font-semibold">{i.title}</span>
       <span className="block text-xs text-muted">{about}</span>
       {sent && !i.builtAt && <span className="mt-1 block text-xs font-medium">{progress(sent)}</span>}
-      {i.needsReview && <span className="mt-1 block text-xs font-medium text-warn">The code changed. Still right?</span>}
+      {i.needsReview && <span className="mt-1 block text-xs font-medium text-warn">Something changed. Still right?</span>}
       {frame && !i.builtAt && <span aria-hidden="true" className="mt-1.5 block h-24 overflow-hidden rounded border border-line"><FrameView frame={frame} scale={0.36} /></span>}
     </button>
   );
@@ -214,7 +215,7 @@ function Item({ product, item, board, idea }: { product: string; item: RoadmapIt
         {item.error && !job.error && !job.running && <Notice tone="error">{item.error}</Notice>}
         {item.needsReview && (
           <Notice>
-            <p>The code changed since this was planned. Redraft it, or keep it if it still fits.</p>
+            <p>Something changed since this was planned. Redraft it, or keep it if it still fits.</p>
             <details><summary className="cursor-pointer">What changed</summary><p className="mt-1">{item.needsReview}</p></details>
             <button type="button" className="mt-1 font-medium underline" onClick={() => act("clear_review", { id: item.id })}>The plan still stands</button>
           </Notice>
@@ -244,7 +245,7 @@ function Item({ product, item, board, idea }: { product: string; item: RoadmapIt
           </div>
         </div>
       )}
-      {idea && <More title="Why this?"><Why reasons={idea.reasons} against={idea.against} /></More>}
+      {idea && <More title="Why this?"><Why reasons={idea.reasons} against={idea.against} /><Merging product={product} idea={idea} /></More>}
       {drawn && (item.files.length > 0 || item.risk) && (
         <More title="Under the hood">
           {item.files.length > 0 && <p><b className="font-semibold">Touches</b> <span className="font-mono text-[13px]">{item.files.join(", ")}</span></p>}

@@ -27,6 +27,7 @@ const PRODUCT_MIGRATIONS: &[&str] = &[
     include_str!("product_004.sql"),
     include_str!("product_005.sql"),
     include_str!("product_006.sql"),
+    include_str!("product_007.sql"),
 ];
 
 pub struct Store {

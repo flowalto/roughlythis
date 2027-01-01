@@ -44,6 +44,8 @@ export type Size = "" | "quick" | "evening" | "weekend";
 export type Idea = {
   id: string; original: string; origin: "founder" | "pm"; liked: boolean; title: string; take: string; reasons: Reason[]; against: string; size: Size; rank: number | null;
   open: boolean; judgedAt: string | null; itemId: string | null; milestone: number | null; pinned: boolean; built: boolean;
+  /** `mergedInto` is the idea it is part of now, `sameAs` one the PM thinks is the same work, `merged` all that is part of it. */
+  mergedInto: string | null; sameAs: string | null; merged: { id: string; title: string; original: string; origin: "founder" | "pm" }[];
 };
 export type Milestone = { position: number; title: string; proof: string };
 export type Board = { headline: string; reviewedAt: string | null; milestones: Milestone[] };

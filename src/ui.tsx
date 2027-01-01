@@ -20,12 +20,12 @@ export function Mark({ size = 24 }: { size?: number }) {
   );
 }
 
-export function Button({ primary, className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean }) {
+export function Button({ primary, small, className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean; small?: boolean }) {
   const look = primary ? "bg-brand text-ink hover:brightness-95" : "border border-line bg-white hover:bg-panel";
   return (
     <button
       type="button"
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-[13px] font-medium disabled:cursor-not-allowed disabled:opacity-50 ${look} ${className}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md ${small ? "px-2 py-0.5 text-xs" : "px-3 py-1.5 text-[13px]"} font-medium disabled:cursor-not-allowed disabled:opacity-50 ${look} ${className}`}
       {...props}
     />
   );

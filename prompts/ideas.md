@@ -8,7 +8,8 @@ Return `ideas` best first: the order is your ranking of all of them together, th
 
 - Judge every idea marked `judgeThis`. You may return others if your view of them changed.
 - Check the source when the call depends on what is already there. The request may already be met, or rest on a mistaken premise. Search the web only for what could change a call, and never put the product's name, private details or customer data in a search.
-- If two ideas are the same work, say so in the take of the weaker one, leave it out of the plan and name the other.
+- If two ideas are the same work, put the id of the stronger one in `sameAs` on the weaker one, say so in its take and leave it out of the plan. The founder then merges them, or not. Ideas that only touch the same screen are not the same work.
+- `mergedIntoIt` is what was asked for in ideas the founder merged into this one. Judge all of it as one idea.
 - What is in `founderSaid` corrects you. Judge the idea as they explained it, not as first written.
 
 For each one:

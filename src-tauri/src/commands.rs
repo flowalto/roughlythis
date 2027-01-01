@@ -125,13 +125,7 @@ pub fn send_to_inbox(app: S, product: String, items: Vec<Sending>) -> Result<Opt
 /// What was sent to the coding agent and where it is now, by item.
 #[tauri::command(async)]
 pub fn list_inbox(app: S, product: String) -> Result<HashMap<String, Progress>> {
-    let sources = app.store.sources(&product)?;
-    let found = app.store.sent(&product)?.into_iter().filter_map(|s| {
-        // Not only the main folder: it may have changed since this was sent.
-        let (state, result) = sources.iter().filter_map(repos::folder).find_map(|folder| inbox::find(folder, &s.folder))?;
-        Some((s.item, Progress { state, result, sent_at: s.at, changed: s.changed }))
-    });
-    Ok(found.collect())
+    inbox::progress(&app.store, &product)
 }
 
 #[tauri::command]
@@ -210,6 +204,16 @@ pub fn like_idea(app: S, product: String, id: String, liked: bool) -> Result<()>
 #[tauri::command]
 pub fn set_idea_open(app: S, product: String, id: String, open: bool) -> Result<()> {
     app.store.set_idea_open(&product, &id, open)
+}
+
+#[tauri::command(async)]
+pub fn merge_idea(app: S, product: String, id: String, into: String) -> Result<()> {
+    inbox::merge(&app.store, &product, &id, &into)
+}
+
+#[tauri::command]
+pub fn split_idea(app: S, product: String, id: String) -> Result<()> {
+    app.store.split_idea(&product, &id)
 }
 
 /// The PM judges the ideas, adds its own and lays out the plan.
