@@ -420,6 +420,85 @@ fn listed(b: &Bench, product: &str, milestone: Option<i64>) -> Vec<String> {
     b.store.roadmap(product).unwrap().into_iter().filter(|i| i.milestone == milestone).map(|i| i.title).collect()
 }
 
+/// Scripts one draft, with the title an edited prompt may still ask for.
+fn draft(b: &Bench, prompt: &str) {
+    let answer = json!({"title": "A name of its own", "story": "I want it", "builds": ["It"], "workedIf": "w", "stopIf": "s", "files": [], "risk": "r", "frames": [], "prompt": prompt});
+    b.agent.then(move |job| {
+        assert!(!job.schema["required"].to_string().contains("title"));
+        answer
+    });
+}
+
+#[tokio::test]
+async fn an_item_goes_by_its_ideas_name() {
+    let b = Bench::new();
+    let product = b.store.create_product("Roughly This", "").unwrap().id;
+    let other = b.store.create_product("Roughly This again", "").unwrap().id;
+    b.store.add_idea(&product, "Alpha").unwrap();
+    b.store.add_idea(&product, "Bravo").unwrap();
+    review(&b, &product, &[&["Alpha"], &["Bravo"]], &["Call Ann"]).await;
+    let find = |title: &str| b.store.roadmap(&product).unwrap().into_iter().find(|i| i.title == title).unwrap();
+    let alpha = find("Alpha").id;
+    let item = || b.store.roadmap_item(&product, &alpha).unwrap();
+
+    // Drafting and redrafting change the plan, never the name.
+    for prompt in ["First", "Second"] {
+        draft(&b, prompt);
+        b.pm().plan(&product, &alpha).await.unwrap();
+        assert_eq!((item().title.as_str(), item().handoff.unwrap().prompt.as_str()), ("Alpha", prompt));
+    }
+
+    // One drafted under another name, as earlier versions left it, needs nothing done to it.
+    let db = rusqlite::Connection::open(b.data.join("products").join(&product).join("product.db")).unwrap();
+    db.execute("UPDATE roadmap_items SET title='A name of its own' WHERE id=?1", [&alpha]).unwrap();
+    assert_eq!(item().title, "Alpha");
+
+    // A failed draft leaves the last good plan and the name.
+    b.agent.then(|_| json!({}));
+    b.agent.then(|_| json!({}));
+    assert!(b.pm().plan(&product, &alpha).await.is_err());
+    assert_eq!((item().title.as_str(), item().handoff.unwrap().prompt.as_str()), ("Alpha", "Second"));
+
+    // A review renames the idea. Its drafted, placed item follows, and nothing else moves.
+    b.store.place(&product, &alpha, Some(1), None).unwrap();
+    let (was, elsewhere) = (item(), json!([b.store.ideas(&other).unwrap(), b.store.roadmap(&other).unwrap()]));
+    let renamed = |title: &str, take: &str| {
+        let ideas: Vec<Value> = b.store.ideas(&product).unwrap().iter().map(|i| {
+            json!({"id": i.id, "title": if i.item_id.as_ref() == Some(&alpha) { title } else { &i.title }, "take": take,
+                "reasons": [{"basis": "guess", "text": "It helps"}], "against": "It takes time", "size": "quick", "recordIds": []})
+        }).collect();
+        json!({"headline": "Prove it", "ideas": ideas, "milestones": [
+            {"title": "One", "proof": "p", "ideaIds": [], "founderTasks": [{"title": "Call Ann", "note": "Ask"}]}, {"title": "Two", "proof": "p", "ideaIds": [], "founderTasks": []}]})
+    };
+    let answer = renamed("Alpha, clearer", "Yes.");
+    b.agent.then(|_| answer);
+    b.pm().review(&product, "").await.unwrap();
+    let mut expected = json!(was);
+    expected["title"] = json!("Alpha, clearer");
+    assert_eq!(json!(item()), expected);
+    assert!(b.store.ideas(&product).unwrap().iter().any(|i| i.title == "Alpha, clearer" && i.original == "Alpha"));
+    assert_eq!(find("Call Ann").kind, "founder");
+    assert_eq!(json!([b.store.ideas(&other).unwrap(), b.store.roadmap(&other).unwrap()]), elsewhere);
+
+    // A refused review changes no name.
+    for _ in 0..2 {
+        let refused = renamed("Refused", "");
+        b.agent.then(|_| refused);
+    }
+    assert!(b.pm().review(&product, "").await.is_err());
+    assert_eq!(json!(item()), expected);
+
+    // Without an idea, or as one of several for it, an item keeps its own title.
+    db.execute_batch(
+        "INSERT INTO roadmap_items (id,title,position,created_at) VALUES ('rmp_none','On its own',90,'2026-12-27');
+         INSERT INTO roadmap_items (id,idea_id,title,position,created_at,built_at) SELECT 'rmp_two',idea_id,'Second half',91,'2026-12-27','2026-12-28' FROM roadmap_items WHERE title='A name of its own';",
+    )
+    .unwrap();
+    for title in ["On its own", "Second half", "A name of its own", "Bravo", "Call Ann"] {
+        find(title);
+    }
+}
+
 #[tokio::test]
 async fn the_founders_order_survives_a_review() {
     let mut b = Bench::new();

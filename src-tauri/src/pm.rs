@@ -172,12 +172,15 @@ fn review_schema() -> Value {
 }
 
 fn plan_schema() -> Value {
-    object(json!({
-        "title": short(60), "story": short(140), "builds": few(short(90), 1, 3), "workedIf": short(110), "stopIf": short(110),
+    let mut schema = object(json!({
+        "story": short(140), "builds": few(short(90), 1, 3), "workedIf": short(110), "stopIf": short(110),
         "files": few(text(), 0, 4), "risk": short(130),
         "frames": few(frames::schema(), 0, frames::MAX_FRAMES),
         "prompt": {"type": "string", "minLength": 1, "description": "The complete Markdown prompt to hand to a coding agent"}
-    }))
+    }));
+    // The founder's own copy of the instructions may still ask for one.
+    schema["properties"]["title"] = json!({"description": "Not used. Leave it out."});
+    schema
 }
 
 fn accept(problems: Vec<String>) -> Result<()> {

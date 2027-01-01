@@ -58,7 +58,6 @@ pub struct Sent {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
-    pub title: String,
     pub story: String,
     pub builds: Vec<String>,
     pub worked_if: String,
@@ -69,14 +68,20 @@ pub struct Plan {
     pub prompt: String,
 }
 
+/// An item goes by its idea's name. Its stored title is for one without an idea, and for
+/// several items of one idea, built or not, which only their own titles tell apart.
 fn load(db: &Connection, clause: &str, args: impl rusqlite::Params) -> Result<Vec<RoadmapItem>> {
-    let sql = format!("SELECT m.*, COALESCE(i.size,'') AS size FROM roadmap_items m LEFT JOIN ideas i ON i.id=m.idea_id {clause}");
+    let sql = format!(
+        "SELECT m.*, COALESCE(i.size,'') AS size,
+                CASE WHEN (SELECT COUNT(*) FROM roadmap_items WHERE idea_id=i.id)=1 THEN i.title ELSE m.title END AS name
+         FROM roadmap_items m LEFT JOIN ideas i ON i.id=m.idea_id {clause}"
+    );
     let mut found = rows(db, &sql, args, |r| {
         Ok(RoadmapItem {
             id: r.get("id")?,
             kind: r.get("kind")?,
             idea_id: r.get("idea_id")?,
-            title: r.get("title")?,
+            title: r.get("name")?,
             note: r.get("note")?,
             size: r.get("size")?,
             milestone: r.get("milestone")?,
@@ -304,11 +309,10 @@ impl Store {
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         check_revision(&tx, id, base_revision)?;
         tx.execute(
-            "UPDATE roadmap_items SET title=?2,story=?3,builds=?4,worked_if=?5,stop_if=?6,files=?7,risks=?8,
+            "UPDATE roadmap_items SET story=?2,builds=?3,worked_if=?4,stop_if=?5,files=?6,risks=?7,
                plan_status='ready',error=NULL,needs_review=NULL,revision=revision+1 WHERE id=?1",
             params![
                 id,
-                plan.title,
                 plan.story,
                 serde_json::to_string(&plan.builds)?,
                 plan.worked_if,

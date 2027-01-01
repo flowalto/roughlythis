@@ -2,7 +2,6 @@
 
 Show the founder what they will get, then write the prompt their coding agent will build it from.
 
-- title: a few plain words
 - story: what the person using it wants, in their own voice. "I want to see the call at a glance, and only open what I doubt."
 - builds: one to three things that get built, as the customer would notice them
 - workedIf: what you would see if it was worth it

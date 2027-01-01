@@ -190,12 +190,9 @@ impl Store {
                 let Some(id) = known.or_else(|| before.iter().find(|i| i.id == *wanted).map(|i| i.id.as_str())) else { continue };
                 let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM roadmap_items WHERE idea_id=?1)", [id], |r| r.get(0))?;
                 if exists {
-                    // Once a plan is drafted its title belongs to the plan.
                     let moved = rows(
                         &tx,
-                        "UPDATE roadmap_items SET milestone=?2,
-                           title=CASE WHEN plan_status='none' THEN (SELECT title FROM ideas WHERE id=?1) ELSE title END
-                         WHERE idea_id=?1 AND pinned=0 AND built_at IS NULL RETURNING id",
+                        "UPDATE roadmap_items SET milestone=?2 WHERE idea_id=?1 AND pinned=0 AND built_at IS NULL RETURNING id",
                         params![id, index],
                         |r| r.get(0),
                     )?;
