@@ -34,6 +34,12 @@ export function Ideas({ product }: { product: string }) {
     const following = items.slice(at(onto) + 1).find((i) => i.milestone === onto.milestone);
     void act("place", { id: idea.itemId, milestone: onto.milestone, before: after ? following?.id ?? null : onto.itemId });
   };
+  // Out of the plan, an idea is back in the table of whoever it belongs to.
+  const home = (i: Idea) => (i.origin === "founder" || i.liked ? "Yours" : "the PM's");
+  async function moveOut(i: Idea) {
+    await act("place", { id: i.itemId, milestone: null, before: null });
+    requestAnimationFrame(() => document.getElementById(`idea-${i.id}`)?.focus());
+  }
   // Counts the ideas in the other tables too, so they keep their place in this order.
   const care: Put = (idea, onto, after) => {
     const following = ideas[ideas.findIndex((i) => i.id === onto.id) + 1];
@@ -60,9 +66,12 @@ export function Ideas({ product }: { product: string }) {
               name: "In the plan",
               width: "w-32",
               cell: (i) => (
-                <button type="button" onClick={(e) => { e.stopPropagation(); go("roadmap", i.itemId); }} className="text-left underline">
-                  {board.milestones.find((m) => m.position === i.milestone)?.title}
-                </button>
+                <>
+                  <button type="button" onClick={(e) => { e.stopPropagation(); go("roadmap", i.itemId); }} className="text-left underline">
+                    {board.milestones.find((m) => m.position === i.milestone)?.title}
+                  </button>
+                  <Button aria-label={`Move ${i.title} back to ${home(i)}`} onClick={(e) => { e.stopPropagation(); void moveOut(i); }} className="mt-1.5 px-2 py-0.5 text-xs">Back to {home(i)}</Button>
+                </>
               ),
             },
           ]}
@@ -168,7 +177,7 @@ function Table({ product, board, title, hint, ideas, columns, put }: { product: 
                       </span>
                     ) : <button type="button" onClick={() => act("like_idea", { id: i.id, liked: true })} className="pl-1 text-[13px] text-muted underline hover:text-ink">I like it</button>}
                   </td>
-                  <td className="px-3 py-2"><button type="button" aria-expanded={shown} onClick={(e) => { e.stopPropagation(); toggle(); }} className="line-clamp-3 text-left font-semibold">{i.title}</button></td>
+                  <td className="px-3 py-2"><button type="button" id={`idea-${i.id}`} aria-expanded={shown} onClick={(e) => { e.stopPropagation(); toggle(); }} className="line-clamp-3 text-left font-semibold">{i.title}</button></td>
                   {columns.map((c) => <td key={c.name} className="px-3 py-2">{c.cell(i)}</td>)}
                 </tr>
                 {shown && <Detail product={product} board={board} idea={i} width={columns.length + 1} />}
