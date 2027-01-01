@@ -48,7 +48,7 @@ Roughly This is its own example.
 3. Open Ideas. The PM starts on its first plan by itself. Add "Let me paste a screenshot as an idea" while it works, and it looks again when it is done.
 4. **Up next** lists what is in the plan, in rough order. Drag an idea there to change when it happens. Choose any idea to see why the PM ranked it where it did. Drag yours into the order you care about, choose **I like it** on one of the PM's, or **Set aside** what you don't want.
 5. In Plan, drag an item to another milestone. It stays where you put it, and the PM plans around it.
-6. Open an item to get its storyboard. Enlarge a frame, choose **Change this** and say what is wrong, then **Send to Claude Code**.
+6. Open an item to get its storyboard. Enlarge a frame, choose **Change this** and say what is wrong, then **Send to Claude Code**. To hand over several at once, or copy them as one prompt, choose **Send several** in Plan.
 7. In Product > User Interface, select the Ideas screen and tell the PM what it got wrong. Restart the app: the correction is still there.
 8. Start Claude Code in your checkout and tell it "I dropped something in your inbox." The item shows when it has been picked up, and what Claude Code wrote when it finished. Then choose **Refresh** in Sources. What the PM knows about the product updates, plans that rested on what changed ask for another look, and the PM reviews the whole plan.
 
@@ -65,7 +65,7 @@ One folder is the main one: where Claude Code works. The first folder you add be
 - a short section in `CLAUDE.md`, between two `roughly-this` comments, that says where the inbox is. The rest of the file is never touched, and if the comments are damaged the file is left alone. Commit it, so that worktrees have it too.
 - `.roughlythis/`, which Git ignores.
 
-**Send to Claude Code** leaves one folder in `.roughlythis/inbox/` with the prompt, the background, and the wireframes as pictures. Claude Code moves it to `active/` when it starts and to `done/` when it finishes, with a `result.md` that the app shows you. It claims the folder before moving it, so two sessions cannot take the same item. Worktrees use the inbox in the main checkout, which Claude Code asks your permission to reach. Start it with `claude --add-dir <main checkout>` to allow that once.
+**Send to Claude Code** leaves one folder in `.roughlythis/inbox/` with the prompt, the background, and the wireframes as pictures. Claude Code moves it to `active/` when it starts and to `done/` when it finishes, with a `result.md` that the app shows you. It claims the folder before moving it, so two sessions cannot take the same item. Items sent together get a folder each, and Claude Code takes them all and builds them in order, one at a time. Worktrees use the inbox in the main checkout, which Claude Code asks your permission to reach. Start it with `claude --add-dir <main checkout>` to allow that once.
 
 Untick folders that are not your product, such as samples or test data.
 

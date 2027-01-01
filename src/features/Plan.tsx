@@ -4,8 +4,8 @@ import type { Board, Frame, Idea, Progress, RoadmapItem } from "../api";
 import { useAction, useData, useJob, useReview, useUi } from "../state";
 import { Area, Button, JobStatus, Notice, Page, Section } from "../ui";
 import { FrameView, pins } from "./FrameView";
-import { FolderNote, Sent, setUpNote } from "./Inbox";
-import { pictures } from "./picture";
+import { FolderNote, progress, Sent, useSend } from "./Inbox";
+import { Handed, PickButton, PickCard, Picked, unpickable } from "./Picking";
 import { ReviewStatus, SIZES, Why } from "./Review";
 
 export function Plan({ product }: { product: string }) {
@@ -24,6 +24,16 @@ function Milestones({ product, items, board, ideas }: { product: string; items: 
   const review = useReview(product);
   const [dragged, setDragged] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
+  const { picked, pick } = useUi();
+  const picking = picked !== null;
+  // The agent moves its work around outside the app, so this is looked at again.
+  const sent = useData<Record<string, Progress>>(product, "list_inbox", {}, 5000).data ?? {};
+  const canPick = (i: RoadmapItem) => i.kind === "build" && !unpickable(i, sent[i.id]);
+  const order = (i: RoadmapItem) => i.milestone ?? Infinity;
+  // `items` is in order within each milestone. Not now comes last.
+  const chosen = items.filter((i) => picked?.includes(i.id) && canPick(i)).sort((a, b) => (order(a) === order(b) ? 0 : order(a) - order(b)));
+  const card = (i: RoadmapItem) =>
+    picking && i.kind === "build" ? <PickCard item={i} why={unpickable(i, sent[i.id])} /> : <Card product={product} item={i} sent={sent[i.id]} fixed={picking} />;
   // Ideas that were never planned have no item yet; placing one gives it one.
   const unplanned = ideas.filter((i) => i.open && i.judgedAt && !i.itemId);
   const earlier = items.filter((i) => i.milestone === null && i.builtAt);
@@ -36,7 +46,7 @@ function Milestones({ product, items, board, ideas }: { product: string; items: 
     onDragOver: (e: React.DragEvent) => { if (dragged) { e.preventDefault(); e.stopPropagation(); setOver(name); } },
     onDrop: (e: React.DragEvent) => { e.preventDefault(); e.stopPropagation(); place(milestone, before); },
   });
-  const drag = (id: string) => ({
+  const drag = (id: string) => picking ? {} : ({
     draggable: true,
     onDragStart: (e: React.DragEvent) => { e.dataTransfer.setData("text/plain", id); setDragged(id); },
     onDragEnd: () => { setDragged(null); setOver(null); },
@@ -44,20 +54,36 @@ function Milestones({ product, items, board, ideas }: { product: string; items: 
   const n = board.milestones.length;
 
   return (
-    <Page title={board.headline || "Plan"} wide actions={!review.running && n > 0 && <Button onClick={() => review.start("The founder asked you to plan again around what they moved.")}>Plan again</Button>}>
+    <Page
+      title={board.headline || "Plan"}
+      wide
+      actions={!picking && (
+        <>
+          {items.some(canPick) && <PickButton />}
+          {!review.running && n > 0 && <Button onClick={() => review.start("The founder asked you to plan again around what they moved.")}>Plan again</Button>}
+        </>
+      )}
+    >
+      <div className="mb-4 space-y-2 empty:hidden">
+        <Handed />
+        <FolderNote product={product} />
+      </div>
       <ReviewStatus product={product} />
+      {picking && <Picked product={product} items={chosen} />}
       {n > 0 && (
         <div className="grid items-start gap-3" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr)) minmax(0, ${n === 1 ? 0.5 : 0.65}fr)` }}>
           {board.milestones.map((m) => {
             const mine = items.filter((i) => i.milestone === m.position);
+            const open = mine.filter(canPick).map((i) => i.id);
             return (
               <section key={m.position} aria-label={m.title} {...zone(`m${m.position}`, m.position, null)} className={`rounded-lg bg-panel p-3 ${over === `m${m.position}` ? "outline-2 outline-brand" : ""}`}>
                 <h2 className="font-semibold">{m.title}</h2>
                 <p className="mb-2.5 text-[13px]"><b className="font-semibold">Proof:</b> {m.proof}</p>
+                {picking && open.length > 0 && <Button aria-label={`Pick all in ${m.title}`} className="mb-2" onClick={() => pick([...new Set([...picked, ...open])])}>Pick all</Button>}
                 <div className="space-y-2">
                   {mine.map((i) => (
                     <div key={i.id} {...(i.builtAt ? {} : drag(i.id))} {...zone(i.id, m.position, i.id)} className={over === i.id && dragged !== i.id ? "border-t-2 border-brand" : ""}>
-                      <Card product={product} item={i} />
+                      {card(i)}
                     </div>
                   ))}
                 </div>
@@ -67,7 +93,7 @@ function Milestones({ product, items, board, ideas }: { product: string; items: 
           <section aria-label="Not now" {...zone("later", null, null)} className={`rounded-lg bg-panel p-3 ${over === "later" ? "outline-2 outline-brand" : ""}`}>
             <h2 className="mb-2.5 font-semibold">Not now</h2>
             <div className="space-y-2">
-              {items.filter((i) => i.milestone === null && !i.builtAt).map((i) => <div key={i.id} {...drag(i.id)}><Card product={product} item={i} /></div>)}
+              {items.filter((i) => i.milestone === null && !i.builtAt).map((i) => <div key={i.id} {...drag(i.id)}>{card(i)}</div>)}
               {unplanned.map((i) => <Waiting key={i.id} product={product} idea={i} board={board} drag={drag(i.id)} />)}
             </div>
           </section>
@@ -121,14 +147,15 @@ export function When({ product, id, title, milestone, board }: { product: string
 /** The frame that says most about an item: the first that shows something new. */
 const face = (frames: Frame[]) => frames.find((f) => f.kind === "proposed") ?? frames[0];
 
-function Card({ product, item: i }: { product: string; item: RoadmapItem }) {
+/** `fixed` while picking, when a founder task's own checkbox would read as a pick. */
+function Card({ product, item: i, sent, fixed }: { product: string; item: RoadmapItem; sent?: Progress; fixed?: boolean }) {
   const go = useUi((s) => s.go);
   const { act } = useAction(product);
   if (i.kind === "founder") {
     return (
       <div className={`rounded-md border border-dashed border-muted/50 p-2.5 ${i.builtAt ? "opacity-55" : ""}`}>
         <label className="flex items-start gap-2 font-semibold">
-          <input type="checkbox" className="mt-1" checked={!!i.builtAt} onChange={(e) => act("set_built", { id: i.id, built: e.target.checked })} />
+          <input type="checkbox" className="mt-1" disabled={fixed} checked={!!i.builtAt} onChange={(e) => act("set_built", { id: i.id, built: e.target.checked })} />
           {i.title}
         </label>
         <p className="mt-0.5 text-[13px] text-muted"><b className="text-ink">You.</b> {i.note}</p>
@@ -141,6 +168,7 @@ function Card({ product, item: i }: { product: string; item: RoadmapItem }) {
     <button type="button" onClick={() => go("roadmap", i.id)} className={`block w-full overflow-hidden rounded-md border border-line bg-white p-2.5 text-left hover:border-ink ${i.builtAt ? "opacity-55" : ""}`}>
       <span className="block font-semibold">{i.title}</span>
       <span className="block text-xs text-muted">{about}</span>
+      {sent && !i.builtAt && <span className="mt-1 block text-xs font-medium">{progress(sent)}</span>}
       {i.needsReview && <span className="mt-1 block text-xs font-medium text-warn">The code changed. Still right?</span>}
       {frame && !i.builtAt && <span aria-hidden="true" className="mt-1.5 block h-24 overflow-hidden rounded border border-line"><FrameView frame={frame} scale={0.36} /></span>}
     </button>
@@ -271,7 +299,8 @@ function Enlarged({ frames, current, onGo, onClose, onAsk }: { frames: Frame[]; 
 
 function Handoff({ product, item, handoff }: { product: string; item: RoadmapItem; handoff: NonNullable<RoadmapItem["handoff"]> }) {
   const { act } = useAction(product);
-  const { setJob, setNote } = useUi();
+  const { setJob } = useUi();
+  const leave = useSend(product);
   const [text, setText] = useState(handoff.prompt);
   const [copied, setCopied] = useState(false);
   const [sending, setSending] = useState(false);
@@ -281,14 +310,8 @@ function Handoff({ product, item, handoff }: { product: string; item: RoadmapIte
 
   async function send() {
     setSending(true);
-    const drawn = await pictures(item.frames);
-    // The folder if its CLAUDE.md changed, true if it did not, undefined if nothing was sent.
-    const done = await act<string | true>("send_to_inbox", { id: item.id, handoff: handoff.id, prompt: text, pictures: drawn });
+    await leave([{ item, prompt: text }]);
     setSending(false);
-    if (done === undefined) return;
-    const missing = item.frames.length - drawn.length;
-    const note = [setUpNote(done), missing > 0 && `${missing} of ${item.frames.length} wireframes could not be made into pictures. Claude Code got them as text.`].filter(Boolean).join(" ");
-    if (note) setNote(product, note);
   }
 
   async function copy() {

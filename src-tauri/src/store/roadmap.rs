@@ -54,6 +54,13 @@ pub struct Sent {
     pub changed: bool,
 }
 
+/// One prompt as it was left for the coding agent, and the directory it is in.
+pub struct Left<'a> {
+    pub handoff: &'a str,
+    pub prompt: &'a str,
+    pub folder: &'a str,
+}
+
 /// The PM's draft of one item.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -395,16 +402,18 @@ impl Store {
         Ok(())
     }
 
-    /// Records what was left for the coding agent, and in which directory. Like copying,
-    /// it keeps the text that was sent and says nothing about the work being done.
-    pub fn mark_sent(&self, product_id: &str, handoff_id: &str, sent: &str, folder: &str, at: &str) -> Result<()> {
+    /// Records what was left for the coding agent, all of it or none. Like copying, it
+    /// keeps the text that was sent and says nothing about the work being done.
+    pub fn mark_sent(&self, product_id: &str, left: &[Left<'_>], at: &str) -> Result<()> {
         let mut db = self.product_db(product_id)?;
         let tx = db.transaction()?;
-        let (item, revision, saved): (String, i64, String) =
-            tx.query_row("SELECT roadmap_id,roadmap_revision,prompt FROM handoffs WHERE id=?1", [handoff_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        let id = if sent == saved { handoff_id.to_string() } else { write_handoff(&tx, &item, revision, sent)? };
-        tx.execute("UPDATE handoffs SET folder=?2, sent_at=?3 WHERE id=?1", [id.as_str(), folder, at])?;
-        log_decision(&tx, Decision { target: &item, revision: Some(revision), authority: "founder", action: "sent to the coding agent", after: Some(folder.into()), ..Default::default() })?;
+        for Left { handoff, prompt, folder } in left {
+            let (item, revision, saved): (String, i64, String) =
+                tx.query_row("SELECT roadmap_id,roadmap_revision,prompt FROM handoffs WHERE id=?1", [handoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let id = if *prompt == saved { handoff.to_string() } else { write_handoff(&tx, &item, revision, prompt)? };
+            tx.execute("UPDATE handoffs SET folder=?2, sent_at=?3 WHERE id=?1", [id.as_str(), folder, at])?;
+            log_decision(&tx, Decision { target: &item, revision: Some(revision), authority: "founder", action: "sent to the coding agent", after: Some(folder.to_string()), ..Default::default() })?;
+        }
         tx.commit()?;
         Ok(())
     }

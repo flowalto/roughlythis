@@ -3,11 +3,12 @@
 
 use roughly_this_lib::agent::{Agent, Job, Pending, Progress};
 use roughly_this_lib::error::Error;
+use roughly_this_lib::inbox::{self, Sending};
 use roughly_this_lib::pm::{Pm, ScanOutcome, Target};
 use roughly_this_lib::repos::{self, Repos};
 use roughly_this_lib::store::Store;
 use serde_json::{Value, json};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -497,6 +498,111 @@ async fn an_item_goes_by_its_ideas_name() {
     for title in ["On its own", "Second half", "A name of its own", "Bravo", "Call Ann"] {
         find(title);
     }
+}
+
+#[tokio::test]
+async fn several_items_are_sent_together_or_not_at_all() {
+    let b = Bench::new();
+    let product = b.store.create_product("Roughly This", "").unwrap().id;
+    for title in ["Alpha", "Bravo", "Charlie"] {
+        b.store.add_idea(&product, title).unwrap();
+    }
+    review(&b, &product, &[&["Bravo"], &["Alpha"]], &[]).await;
+    let charlie = b.store.ideas(&product).unwrap().into_iter().find(|i| i.title == "Charlie").unwrap().id;
+    b.store.place(&product, &charlie, None, None).unwrap();
+    // The plan's order, and not the order they are picked in: Not now comes last.
+    let order = ["Bravo", "Alpha", "Charlie"];
+    let find = |title: &str| b.store.roadmap(&product).unwrap().into_iter().find(|i| i.title == title).unwrap();
+    for title in order {
+        draft(&b, &format!("Build {title}"));
+        b.pm().plan(&product, &find(title).id).await.unwrap();
+    }
+    let picked = || ["Charlie", "Alpha", "Bravo"].map(|title| {
+        let i = find(title);
+        let handoff = i.handoff.unwrap();
+        Sending { id: i.id, handoff: handoff.id, prompt: handoff.prompt, pictures: vec![] }
+    });
+    let root = b.repo.join(".roughlythis");
+    let names = |dir: &Path| -> BTreeSet<String> {
+        std::fs::read_dir(dir).into_iter().flatten().map(|e| e.unwrap().file_name().into_string().unwrap()).collect()
+    };
+    let sent = || b.store.sent(&product).unwrap().into_iter().map(|s| s.folder).collect::<BTreeSet<_>>();
+
+    // Nowhere to send it, and then two places.
+    assert!(inbox::send(&b.store, &product, &picked()).unwrap_err().to_string().contains("no folder"));
+    let source = b.store.add_source(&product, "git", &b.repo.to_string_lossy(), None).unwrap();
+    let second = b.repo.with_file_name("second");
+    std::fs::create_dir(&second).unwrap();
+    b.store.add_source(&product, "folder", &second.to_string_lossy(), None).unwrap();
+    assert!(inbox::send(&b.store, &product, &picked()).unwrap_err().to_string().contains("Choose the folder"));
+    assert!(!root.exists() && sent().is_empty());
+    inbox::use_as_main(&b.store, &product, &source).unwrap();
+
+    inbox::send(&b.store, &product, &picked()).unwrap();
+    let first = names(&root.join("inbox"));
+    assert_eq!((first.len(), sent()), (3, first.clone()));
+    assert_eq!(names(&second), BTreeSet::new());
+    let brief = |name: &String| std::fs::read_to_string(root.join("inbox").join(name).join("brief.md")).unwrap();
+    let listed: Vec<&String> = order.iter().map(|t| first.iter().find(|n| n.starts_with(&t.to_lowercase())).unwrap()).collect();
+    let in_order = format!("batch_order:\n{}---\n", listed.iter().map(|n| format!("  - {n}\n")).collect::<String>());
+    let batch = |name: &String| brief(name).lines().find(|l| l.starts_with("batch: ")).unwrap().to_string();
+    for (n, name) in listed.iter().enumerate() {
+        let text = brief(name);
+        assert!(text.contains(&in_order) && text.contains(&format!("\nplace: {} of 3\n", n + 1)) && text.contains(&format!("Build {}", order[n])), "{text}");
+        assert_eq!(batch(name), batch(listed[0]));
+    }
+
+    // Each refusal leaves the inbox, the records and the earlier copies as they were.
+    let unchanged = |why: &str| {
+        assert_eq!((names(&root.join("inbox")), sent()), (first.clone(), first.clone()), "{why}");
+        assert!(first.iter().all(|n| !root.join("inbox").join(n).join("claim").exists()), "{why}");
+        assert!(names(&root).iter().all(|n| !n.starts_with(".new-") && !n.starts_with(".old-")), "{why}");
+    };
+    let mut stale = picked();
+    stale[2].handoff = "hof_gone".into();
+    assert!(inbox::send(&b.store, &product, &stale).unwrap_err().to_string().contains("\"Bravo\" changed"));
+    unchanged("a changed plan");
+
+    let other = b.store.create_product("Roughly This again", "").unwrap().id;
+    assert!(inbox::send(&b.store, &other, &picked()).is_err());
+    unchanged("another product's items");
+
+    let path = b.data.join("products").join(&product).join("product.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(&format!(
+        "CREATE TRIGGER stop BEFORE UPDATE OF folder ON handoffs WHEN NEW.roadmap_id='{}' BEGIN SELECT RAISE(ABORT,'full'); END;",
+        find("Charlie").id
+    ))
+    .unwrap();
+    assert!(inbox::send(&b.store, &product, &picked()).is_err());
+    db.execute_batch("DROP TRIGGER stop").unwrap();
+    unchanged("the last record cannot be written");
+
+    let work = |name: &str, file: &str| (name.to_string(), vec![(file.to_string(), b"x".to_vec())]);
+    assert!(inbox::leave(&b.repo, &[work("one", "brief.md"), work("two", "brief.md"), work("three", "a\0b")]).is_err());
+    unchanged("the last folder cannot be written");
+    // Its place is taken, so the first two are already in when the last is refused.
+    let taken = root.join("inbox/three");
+    std::fs::create_dir(&taken).unwrap();
+    std::fs::write(taken.join("brief.md"), "someone else's").unwrap();
+    assert!(inbox::leave(&b.repo, &[work("one", "brief.md"), work("two", "brief.md"), work("three", "brief.md")]).is_err());
+    assert!(!root.join("inbox/one").exists() && !root.join("inbox/two").exists());
+    std::fs::remove_dir_all(taken).unwrap();
+    unchanged("the last folder cannot be moved in");
+
+    // Sent again with one of them taken: that one stays, and the others are replaced.
+    std::fs::create_dir(root.join("inbox").join(listed[0]).join("claim")).unwrap();
+    std::fs::rename(root.join("inbox").join(listed[0]), root.join("active").join(listed[0])).unwrap();
+    inbox::send(&b.store, &product, &picked()).unwrap();
+    let again = names(&root.join("inbox"));
+    assert!(again.len() == 3 && again.is_disjoint(&first));
+    assert_eq!((names(&root.join("active")), sent()), (BTreeSet::from([listed[0].clone()]), again));
+
+    // One alone says nothing about a batch.
+    let [_, _, bravo] = picked();
+    inbox::send(&b.store, &product, &[bravo]).unwrap();
+    let alone = b.store.sent(&product).unwrap().into_iter().find(|s| s.item == find("Bravo").id).unwrap().folder;
+    assert!(!brief(&alone).contains("batch"));
 }
 
 #[tokio::test]

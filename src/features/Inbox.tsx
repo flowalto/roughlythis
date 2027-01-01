@@ -1,6 +1,7 @@
 import type { Progress, RoadmapItem } from "../api";
 import { useAction, useUi } from "../state";
 import { Button, Notice, Prose } from "../ui";
+import { pictures } from "./picture";
 import { when } from "./Sources";
 
 /** What to tell the founder after a command that may have changed their CLAUDE.md. */
@@ -14,6 +15,28 @@ export function FolderNote({ product }: { product: string }) {
   const setNote = useUi((s) => s.setNote);
   return note ? <Notice tone="brand" onDismiss={() => setNote(product, null)}>{note}</Notice> : null;
 }
+
+/** Leaves items for Claude Code together, with their wireframes. False if nothing was sent. */
+export function useSend(product: string) {
+  const { act } = useAction(product);
+  const setNote = useUi((s) => s.setNote);
+  return async (sending: { item: RoadmapItem; prompt: string }[]) => {
+    const items = [];
+    for (const { item, prompt } of sending) items.push({ id: item.id, handoff: item.handoff!.id, prompt, pictures: await pictures(item.frames) });
+    // The folder if its CLAUDE.md changed, true if it did not, undefined if nothing was sent.
+    const done = await act<string | true>("send_to_inbox", { items });
+    if (done === undefined) return false;
+    const all = sending.reduce((n, { item }) => n + item.frames.length, 0);
+    const missing = all - items.reduce((n, i) => n + i.pictures.length, 0);
+    const note = [setUpNote(done), missing > 0 && `${missing} of ${all} wireframes could not be made into pictures. Claude Code got them as text.`].filter(Boolean).join(" ");
+    if (note) setNote(product, note);
+    return true;
+  };
+}
+
+/** The same as `Sent`, in the few words a card has room for. */
+export const progress = (sent: Progress) =>
+  sent.state === "done" ? "Claude Code says this is done" : sent.state === "active" ? "Claude Code has picked this up" : sent.result ? "Claude Code put this back" : "In Claude Code's inbox";
 
 /** Where a sent item is now, and what the agent wrote about it. */
 export function Sent({ product, item, sent }: { product: string; item: RoadmapItem; sent: Progress }) {

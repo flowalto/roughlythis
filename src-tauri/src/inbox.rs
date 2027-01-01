@@ -13,8 +13,9 @@
 
 use crate::error::{Error, Result};
 use crate::frames::{Element, Frame, FrameKind};
-use crate::store::{Idea, RoadmapItem, Strategy};
-use serde::Serialize;
+use crate::repos;
+use crate::store::{Idea, Left, RoadmapItem, Source, Store, Strategy, new_id};
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::ops::Range;
@@ -138,22 +139,37 @@ fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::rename(from, to)
 }
 
-/// Leaves work in the inbox. It is written elsewhere and moved in whole, so an agent
-/// never finds half of it.
-pub fn leave(folder: &Path, name: &str, files: &[(String, Vec<u8>)]) -> Result<()> {
+/// The files of one piece of work, by path inside its directory.
+type Files = Vec<(String, Vec<u8>)>;
+
+/// Leaves work in the inbox, all of it or none. Every piece is written elsewhere and
+/// moved in whole, so an agent never finds half of one.
+pub fn leave(folder: &Path, works: &[(String, Files)]) -> Result<()> {
     let root = folder.join(".roughlythis");
-    let draft = root.join(format!(".new-{name}"));
-    let write = || -> Result<()> {
-        for (file, bytes) in files {
-            let path = draft.join(file);
-            fs::create_dir_all(path.parent().unwrap_or(&draft))?;
-            fs::write(path, bytes)?;
+    let draft = |name: &str| root.join(format!(".new-{name}"));
+    let mut moved = 0;
+    let mut write = || -> Result<()> {
+        for (name, files) in works {
+            for (file, bytes) in files {
+                let path = draft(name).join(file);
+                fs::create_dir_all(path.parent().unwrap_or(&root))?;
+                fs::write(path, bytes)?;
+            }
         }
-        Ok(rename(&draft, &root.join("inbox").join(name))?)
+        for (name, _) in works {
+            rename(&draft(name), &root.join("inbox").join(name))?;
+            moved += 1;
+        }
+        Ok(())
     };
-    write().inspect_err(|_| {
-        let _ = fs::remove_dir_all(&draft);
-    })
+    let written = write();
+    if written.is_err() {
+        works[..moved].iter().for_each(|(name, _)| withdraw(folder, name));
+        works[moved..].iter().for_each(|(name, _)| {
+            let _ = fs::remove_dir_all(draft(name));
+        });
+    }
+    written
 }
 
 /// Takes work back out of the inbox, unless an agent already has it. Claimed first, as
@@ -177,8 +193,97 @@ pub fn find(folder: &Path, name: &str) -> Option<(&'static str, Option<String>)>
     })
 }
 
+/// Makes a source's folder the one the coding agent gets its work in, and returns it
+/// if its CLAUDE.md changed. A folder that cannot be set up is not chosen.
+pub fn use_as_main(store: &Store, product: &str, id: &str) -> Result<Option<String>> {
+    let source = store.source(product, id)?;
+    let folder = repos::folder(&source).ok_or_else(|| Error::user("This source has no folder on this computer yet."))?;
+    let changed = set_up(folder)?;
+    store.set_main_source(product, id)?;
+    Ok(changed.then_some(source.path))
+}
+
+/// An item the founder is sending, with the prompt as they see it.
+#[derive(Debug, Deserialize)]
+pub struct Sending {
+    pub id: String,
+    pub handoff: String,
+    pub prompt: String,
+    pub pictures: Vec<Picture>,
+}
+
+/// Leaves one item or several for the coding agent, in the order of the plan: all of
+/// them, or none. Returns the folder if its CLAUDE.md changed.
+pub fn send(store: &Store, product: &str, items: &[Sending]) -> Result<Option<String>> {
+    let plan = store.roadmap(product)?;
+    let mut sending = vec![];
+    for s in items {
+        let at = plan.iter().position(|i| i.id == s.id).ok_or_else(|| Error::user("That plan item no longer exists."))?;
+        let item = &plan[at];
+        if s.prompt.trim().is_empty() {
+            return Err(Error::user("The prompt cannot be empty."));
+        }
+        if item.handoff.as_ref().is_none_or(|h| h.id != s.handoff) {
+            return Err(Error::user(format!("The plan for \"{}\" changed while you were looking at it, so nothing was sent. Check it and send again.", item.title)));
+        }
+        sending.push((item.milestone.unwrap_or(i64::MAX), at, item, s));
+    }
+    sending.sort_by_key(|(milestone, at, ..)| (*milestone, *at));
+
+    let sources = store.sources(product)?;
+    let folders: Vec<&Source> = sources.iter().filter(|s| repos::folder(s).is_some()).collect();
+    let main = match (sources.iter().find(|s| s.main), folders.as_slice()) {
+        (Some(main), _) => main,
+        (None, [only]) => only,
+        (None, []) => return Err(Error::user("Your coding agent has no folder to find this in. Add the one it works in, in Sources.")),
+        (None, _) => return Err(Error::user("Choose the folder your coding agent works in first, in Sources.")),
+    };
+    let folder = Path::new(&main.path);
+
+    let strategy = store.strategy(product)?;
+    let sent = store.now(product)?;
+    // New every time: an earlier copy of an item may be anywhere in the inbox.
+    let names: Vec<String> = sending.iter().map(|(_, _, item, _)| name(&item.title, &new_id("snt"))).collect();
+    let batch = new_id("bat");
+    let (mut works, mut left) = (vec![], vec![]);
+    for (n, (_, _, item, s)) in sending.iter().enumerate() {
+        let idea = item.idea_id.as_deref().map(|id| store.idea(product, id)).transpose()?;
+        let mut said = idea.as_ref().map(|i| store.said(product, &i.id)).transpose()?.unwrap_or_default();
+        said.extend(store.said(product, &item.id)?);
+        let files = files(&Work {
+            item,
+            idea: idea.as_ref(),
+            said: &said,
+            product: &strategy,
+            place: n,
+            names: &names,
+            batch: &batch,
+            prompt: &s.prompt,
+            sent: &sent,
+            pictures: &s.pictures,
+        })?;
+        works.push((names[n].clone(), files));
+        left.push(Left { handoff: &s.handoff, prompt: &s.prompt, folder: &names[n] });
+    }
+
+    let mut before = store.sent(product)?;
+    before.retain(|b| items.iter().any(|s| s.id == b.item));
+    let changed = use_as_main(store, product, &main.id)?;
+    leave(folder, &works)?;
+    if let Err(e) = store.mark_sent(product, &left, &sent) {
+        names.iter().for_each(|name| withdraw(folder, name));
+        return Err(e);
+    }
+    // One that nobody took is replaced. One that was taken stays with whoever has it.
+    // It may be in another folder, if the main one has changed since.
+    for b in before {
+        folders.iter().for_each(|s| withdraw(Path::new(&s.path), &b.folder));
+    }
+    Ok(changed)
+}
+
 /// One screen, drawn by the interface.
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct Picture {
     /// The frame it shows.
     pub key: String,
@@ -186,16 +291,20 @@ pub struct Picture {
 }
 
 /// Everything the agent is given.
-pub struct Work<'a> {
-    pub item: &'a RoadmapItem,
-    pub idea: Option<&'a Idea>,
-    pub said: &'a [String],
-    pub product: &'a Strategy,
-    /// Its directory, which is also its id.
-    pub name: &'a str,
-    pub prompt: &'a str,
-    pub sent: &'a str,
-    pub pictures: &'a [Picture],
+struct Work<'a> {
+    item: &'a RoadmapItem,
+    idea: Option<&'a Idea>,
+    said: &'a [String],
+    product: &'a Strategy,
+    /// The directories of everything sent together, in the order to build it. A
+    /// directory's name is also the id of the work in it.
+    names: &'a [String],
+    /// Which of them this is.
+    place: usize,
+    batch: &'a str,
+    prompt: &'a str,
+    sent: &'a str,
+    pictures: &'a [Picture],
 }
 
 fn pins(elements: &[Element]) -> Vec<&str> {
@@ -214,19 +323,17 @@ fn lines(list: &serde_json::Value) -> impl Iterator<Item = &str> {
     list.as_array().into_iter().flatten().filter_map(|v| v.as_str())
 }
 
-pub fn files(work: &Work<'_>) -> Result<Vec<(String, Vec<u8>)>> {
-    let Work { item, idea, product, .. } = work;
+fn files(work: &Work<'_>) -> Result<Files> {
+    let Work { item, idea, product, names, place, .. } = work;
     let mut out = vec![];
 
     // JSON strings are also YAML strings.
-    let mut brief = format!(
-        "---\ntitle: {}\nwork: {}\nitem: {}\nsent: {}\n---\n\n{}\n",
-        serde_json::to_string(&item.title)?,
-        work.name,
-        item.id,
-        work.sent,
-        work.prompt.trim()
-    );
+    let mut brief = format!("---\ntitle: {}\nwork: {}\nitem: {}\nsent: {}\n", serde_json::to_string(&item.title)?, names[*place], item.id, work.sent);
+    if names.len() > 1 {
+        brief.push_str(&format!("batch: {}\nplace: {} of {}\nbatch_order:\n", work.batch, place + 1, names.len()));
+        names.iter().for_each(|name| brief.push_str(&format!("  - {name}\n")));
+    }
+    brief.push_str(&format!("---\n\n{}\n", work.prompt.trim()));
     brief.push_str("\n---\n\n[background.md](background.md) has the reasons behind this and what the founder said about it.\n");
     if !item.frames.is_empty() {
         brief.push_str("\n## Wireframes\n\nThey show what goes where, in outline. Keep the product's own look. `wireframes/frames.json` has the exact words, and where each control leads.\n\n");

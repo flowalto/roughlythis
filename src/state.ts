@@ -24,6 +24,12 @@ type Ui = {
   /** Something the app did in the founder's folder that they should know, by product. */
   notes: Record<string, string>;
   setNote: (product: string, note: string | null) => void;
+  /** Plan items picked to go to the coding agent together. Null when not picking. */
+  picked: string[] | null;
+  pick: (items: string[] | null) => void;
+  /** What to tell the coding agent about the items just sent. */
+  handed: string | null;
+  setHanded: (handed: string | null) => void;
 };
 
 export const useUi = create<Ui>((set) => ({
@@ -33,7 +39,7 @@ export const useUi = create<Ui>((set) => ({
   target: null,
   chatOpen: true,
   jobs: {},
-  setProduct: (product) => set({ product, view: "ideas", open: {}, target: null }),
+  setProduct: (product) => set({ product, view: "ideas", open: {}, target: null, picked: null, handed: null }),
   go: (view, open) => set((s) => ({ view, target: null, open: open === undefined ? s.open : { ...s.open, [view]: open } })),
   aim: (target) => set({ target }),
   asked: 0,
@@ -54,6 +60,10 @@ export const useUi = create<Ui>((set) => ({
       else delete notes[product];
       return { notes };
     }),
+  picked: null,
+  pick: (picked) => set(picked ? { picked, handed: null } : { picked }),
+  handed: null,
+  setHanded: (handed) => set({ handed }),
 }));
 
 /**
@@ -86,7 +96,7 @@ export function useJob(product: string, key: string) {
   };
 }
 
-const isRunning = (job: Job | undefined) => !!job && job.error === undefined;
+export const isRunning = (job: Job | undefined) => !!job && job.error === undefined;
 
 /** Starts a job by key, for work whose record may not be on screen yet. */
 export function useStartJob(product: string) {
