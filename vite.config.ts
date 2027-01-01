@@ -7,5 +7,6 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   clearScreen: false,
-  server: { port: 5183, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
+  // Windows will not move a folder while something inside it is watched, and the coding agent moves its work.
+  server: { port: 5183, strictPort: true, watch: { ignored: ["**/src-tauri/**", "**/.roughlythis/**"] } },
 });
