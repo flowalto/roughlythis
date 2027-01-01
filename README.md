@@ -6,7 +6,7 @@ There are no Roughly This servers. Your data stays in SQLite on your computer. T
 
 ## Status
 
-Early. The main flow works on Windows: create a product, scan a local folder, correct what the scan got wrong, add ideas, get them ranked and planned, move or refuse what you disagree with, see the storyboard for an item, send it to Claude Code or copy its prompt, and rescan after the code changes.
+Early. The main flow works on Windows: create a product, scan your checkout, correct what the scan got wrong, add ideas, get them ranked and planned, move or refuse what you disagree with, see the storyboard for an item, send it to Claude Code or copy its prompt, and rescan after the code changes.
 
 Not built yet: Home, Customers and document intake, the Architecture tab, automatic refresh of what the PM knows about the product, removing a source, and a tested installer.
 
@@ -58,7 +58,7 @@ The PM looks on GitHub for work that is finished and takes it off Ideas and Plan
 
 ## Folders and GitHub
 
-Add a folder, a GitHub repository, or both. A checkout and its repository become one source whichever you add first. Sources shows how the two differ: commits only on one side, the files they touch and uncommitted work. The PM reads one copy, the folder unless you choose GitHub.
+A product has to be on GitHub, because that is where the PM sees what is finished. Add your checkout, its GitHub repository, or both. Once one is connected you can add plain folders too, such as one with notes. A checkout and its repository become one source whichever you add first. Sources shows how the two differ: commits only on one side, the files they touch and uncommitted work. The PM reads one copy, the folder unless you choose GitHub.
 
 GitHub is read with the login your GitHub CLI already has. Public repositories work without one. Your checkout is never fetched into or pulled: comparisons happen in a cache in the app's own data folder.
 

@@ -22,9 +22,9 @@ export function NewProduct({ onClose, onCreated }: { onClose?: () => void; onCre
     try {
       const product = await invoke<Product>("create_product", { name, description });
       try {
-        // The folder first: it is still useful if GitHub cannot be reached.
-        if (folder) setNote(product.id, setUpNote(await invoke("add_source", { product: product.id, path: folder })));
+        // The repository first: a folder that is not in one is only taken after it.
         if (repo) await invoke("add_github_source", { product: product.id, repo });
+        if (folder) setNote(product.id, setUpNote(await invoke("add_source", { product: product.id, path: folder })));
       } catch (e) {
         // The product exists now. Its Sources page says what was refused and is where to fix it.
         setJob(`action:${product.id}`, { step: "", error: String(e) });
@@ -51,7 +51,7 @@ export function NewProduct({ onClose, onCreated }: { onClose?: () => void; onCre
         <div>
           <span className="mb-4 inline-block rounded-xl bg-side p-2 text-brand"><Mark size={32} /></span>
           <h1 className="text-2xl font-semibold">New product</h1>
-          <p className="mt-1 text-muted">Only a name is needed. Everything else can come later.</p>
+          <p className="mt-1 text-muted">You can start with just a name and connect GitHub after.</p>
         </div>
         {error && <Notice tone="error">{error}</Notice>}
         <label className="block">
@@ -71,12 +71,12 @@ export function NewProduct({ onClose, onCreated }: { onClose?: () => void; onCre
           </div>
           {folder && <p className="mt-1.5 break-all text-[13px] text-muted">Folder: {folder}</p>}
           {repo && <p className="mt-1.5 break-all text-[13px] text-muted">GitHub: {repo}</p>}
-          {!folder && !repo && <p className="mt-1.5 text-[13px] text-muted">Add either or both. A folder and its GitHub repository are linked automatically.</p>}
+          {!folder && !repo && <p className="mt-1.5 text-[13px] text-muted">Your product has to be on GitHub, because that is where I see what is finished. If your folder is already a checkout of its repository, adding the folder is enough.</p>}
           {folder && <p className="mt-1.5 text-[13px] text-muted">Claude Code gets an inbox in this folder, and a short section in its CLAUDE.md about how to use it. Your code is never changed.</p>}
         </div>
         {picking && <RepoPicker onCancel={() => setPicking(false)} onPick={(picked) => { setRepo(picked); setPicking(false); }} />}
         <div className="flex gap-2">
-          <Button primary type="submit" disabled={!name.trim()}>{folder || repo ? "Create product" : "Start without sources"}</Button>
+          <Button primary type="submit" disabled={!name.trim()}>Create product</Button>
           {onClose && <Button onClick={onClose}>Cancel</Button>}
         </div>
       </form>

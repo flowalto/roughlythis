@@ -38,7 +38,10 @@ export function Sources({ product }: { product: string }) {
       )}
       <div className="mb-4 empty:hidden"><FolderNote product={product} /></div>
       {sources.data?.length === 0 && !picking && (
-        <p className="text-muted">No sources yet. Add the folder that holds your product, its GitHub repository, or both. The PM can then work from what exists today.</p>
+        <p className="text-muted">No sources yet. Add your checkout of the product, or its GitHub repository. The PM can then work from what exists today, and see on GitHub what is finished.</p>
+      )}
+      {!!sources.data?.length && !sources.data.some((s) => s.repo) && (
+        <div className="mb-4"><Notice>This product isn't on GitHub yet, and that is where I see what is finished. Connect it to scan and plan again. Everything here is kept.</Notice></div>
       )}
       <div className="space-y-4">{sources.data?.map((s) => <SourceCard key={s.id} product={product} source={s} />)}</div>
     </Page>

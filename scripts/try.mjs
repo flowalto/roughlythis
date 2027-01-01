@@ -75,7 +75,11 @@ if (fresh) {
   // As someone new meets it, except that it finds Claude Code where this one does.
   app.exec("DELETE FROM products; DELETE FROM preferences WHERE key<>'claude_path'");
   app.close();
-  about = `with no products yet. When it asks for a folder, give it this clone:\n\n  ${cloned(repo, "roughlythis")}\n`;
+  const clone = cloned(repo, "roughlythis");
+  // A product has to be on GitHub. This can be read from there and never pushed to.
+  git(clone, "remote", "add", "origin", git(repo, "remote", "get-url", "origin"));
+  git(clone, "remote", "set-url", "--push", "origin", "no-push");
+  about = `with no products yet. When it asks for a folder, give it this clone:\n\n  ${clone}\n`;
 } else {
   app.prepare("DELETE FROM products WHERE name<>?").run(PRODUCT);
   const products = app.prepare("SELECT id FROM products").all();

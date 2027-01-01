@@ -109,6 +109,15 @@ pub fn placeholder(repo: &str) -> String {
     format!("github.com/{repo}")
 }
 
+/// Finished work is only found on GitHub, so a product needs one source that is there.
+/// Others can be plain folders.
+pub fn on_github(sources: &[Source]) -> Result<()> {
+    if sources.iter().any(|s| s.repo.is_some()) {
+        return Ok(());
+    }
+    Err(Error::user("This product is not connected to GitHub yet, and that is where I see what is finished. Connect it in Sources."))
+}
+
 /// The folder on this computer, for a source that has one.
 pub fn folder(source: &Source) -> Option<&Path> {
     let only_github = source.repo.as_ref().is_some_and(|repo| source.path == placeholder(repo));

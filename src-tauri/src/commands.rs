@@ -110,13 +110,20 @@ pub async fn preview_source(app: S<'_>, product: String, source: String) -> Resu
     app.repos.read(&app.store.source(&product, &source)?, None).await
 }
 
-/// Adds a folder, joined to its GitHub repository if it has one. The first one is
+/// Adds a folder, joined to its GitHub repository if it has one. Until the product has
+/// a repository, only a folder that is in one will do. The first one is
 /// where the coding agent gets its inbox. Returns that folder if its CLAUDE.md changed.
 #[tauri::command]
 pub async fn add_source(app: S<'_>, product: String, path: String) -> Result<Option<String>> {
     let folder = Path::new(&path);
     let kind = if scan::is_git(folder) { "git" } else { "folder" };
-    let id = app.store.add_source(&product, kind, &path, repos::detect(folder).await.as_deref())?;
+    let repo = repos::detect(folder).await;
+    if repo.is_none() && repos::on_github(&app.store.sources(&product)?).is_err() {
+        return Err(Error::user(
+            "That folder is not on GitHub yet, and that is where I see what is finished. Ask Claude Code to \"put this project in a private GitHub repository\", then add the folder again. If it is there already, use Connect GitHub first.",
+        ));
+    }
+    let id = app.store.add_source(&product, kind, &path, repo.as_deref())?;
     // With several and none chosen, which one it is stays the founder's call.
     if app.store.sources(&product)?.iter().filter(|s| repos::folder(s).is_some()).count() > 1 {
         return Ok(None);
@@ -178,6 +185,7 @@ pub fn set_source(app: S, product: String, id: String, reads: String, git_ref: O
 
 #[tauri::command]
 pub async fn scan_source(app: S<'_>, product: String, source: String, job: String, progress: Channel<String>) -> Result<ScanOutcome> {
+    repos::on_github(&app.store.sources(&product)?)?;
     let (pm, _running) = app.start(job, progress);
     pm.scan(&product, &source).await
 }
@@ -235,6 +243,7 @@ pub fn split_idea(app: S, product: String, id: String) -> Result<()> {
 /// The PM judges the ideas, adds its own and lays out the plan.
 #[tauri::command]
 pub async fn review_product(app: S<'_>, product: String, because: String, job: String, progress: Channel<String>) -> Result<()> {
+    repos::on_github(&app.store.sources(&product)?)?;
     let (pm, _running) = app.start(job, progress);
     pm.review(&product, &because).await
 }
