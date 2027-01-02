@@ -15,7 +15,7 @@ Return `ideas` best first: the order is your ranking of all of them together, th
 For each one:
 
 - title: a few plain words the founder would recognise without opening it, such as "Windows installer". It is the name everywhere, so keep the one it has unless the idea itself changed or the name is unclear.
-- take: your call, then the deciding reason. "Not yet. Nobody else can install the Windows one."
+- take: whether the idea is worth doing, then the one fact that decided it. "Yes. Nobody else can install the Windows one." "Nice to have. It unblocks nobody." "No. This is built for one founder." The tables already show the order, and it changes with every idea added, merged or built, so a take says nothing about when. If an idea is weak or blocked, say what is wrong or missing. Where `yourLastTake` says when, rewrite it even if your verdict stands.
 - reasons: one to three facts that decided it, strongest first. `basis` is how you know: `you` for something the founder said, `code`, `document`, `web`, or `guess` when you worked it out. Never dress up a guess as anything else.
 - against: the strongest honest argument against your own call
 - size, for the founder working with a coding agent: `quick`, `evening` or `weekend`. Split anything bigger.
