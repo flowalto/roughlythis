@@ -54,7 +54,7 @@ Roughly This is its own example.
 
 ## Finished work
 
-The PM looks on GitHub for work that is finished and takes it off Ideas and Plan: when you open a product, when you come back to the window, every ten minutes while it is open, and when you choose **Look again** or **Plan again**. It reads the commits since its last look and the code they left. Something counts as finished only when every part you asked for is in commits on the default branch, so push before you expect it to go. You are told what went and why, and **Not done** puts it back. With nothing new on GitHub, Claude is not called.
+The PM looks on GitHub for work that is finished and takes it off Ideas and Plan: when you open a product, when you come back to the window, every ten minutes while it is open, and when you choose **Look again** or **Plan again**. It reads the commits since its last look and the code they left. Something counts as finished only when every part you asked for is in commits on the default branch, so push before you expect it to go. It moves to **Done** on Ideas and Plan, with a sentence on what is there now, and nothing asks you to confirm it. If something in there is wrong, choose **Comment** and say so: the PM puts it back on the list, and the same commits cannot finish it again. **Not built after all** on the item does the same without Claude. With nothing new on GitHub, Claude is not called.
 
 ## Folders and GitHub
 

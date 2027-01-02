@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { RoadmapItem, Source } from "../api";
-import { isRunning, useAction, useData, useJob, useReview, useUi } from "../state";
+import { isRunning, useData, useJob, useReview, useUi } from "../state";
 import { Button, JobStatus, Notice } from "../ui";
 import { when } from "./Sources";
 
@@ -53,17 +53,14 @@ export function useLookAgain(product: string) {
   };
 }
 
-/** What the PM took off the list since the founder last looked, and why a look failed. */
+/** How a look at GitHub is going, and why one failed. What it found is in Done. */
 export function DoneNote({ product }: { product: string }) {
-  const items = useData<RoadmapItem[]>(product, "list_roadmap").data ?? [];
   const sources = useData<Source[]>(product, "list_sources").data ?? [];
   const { job, lookAndPlan } = useCheck(product);
-  const { act } = useAction(product);
-  const done = items.filter((i) => i.builtAt && !i.builtSeen);
   const last = sources.map((s) => s.checkedAt).filter(Boolean).sort().pop();
-  if (!done.length && !job.running && !job.error) return null;
+  if (!job.running && !job.error) return null;
   return (
-    <div className="mb-5 space-y-2">
+    <div className="mb-5">
       {job.running && <JobStatus job={job} label="Checking GitHub for finished work" />}
       {job.error && (
         <Notice onDismiss={job.dismiss}>
@@ -71,20 +68,48 @@ export function DoneNote({ product }: { product: string }) {
           <button type="button" className="mt-1 font-medium underline" onClick={() => lookAndPlan()}>Try again</button>
         </Notice>
       )}
-      {done.length > 0 && (
-        <Notice tone="brand">
-          <p className="font-semibold">I took {done.length === 1 ? "this" : `these ${done.length}`} off the list, because {done.length === 1 ? "it is" : "they are"} finished on GitHub.</p>
-          <ul className="mt-1.5 space-y-2">
-            {done.map((i) => (
-              <li key={i.id} className="flex items-start gap-3">
-                <p className="min-w-0 flex-1"><b className="font-semibold">{i.title}.</b> {i.builtWhy} <span className="text-muted">({i.builtCommit?.slice(0, 7)})</span></p>
-                <Button small aria-label={`${i.title} is not done`} onClick={() => act("set_built", { id: i.id, built: false })}>Not done</Button>
-              </li>
-            ))}
-          </ul>
-          <Button className="mt-2.5" onClick={() => act("seen_done", {})}>OK</Button>
-        </Notice>
-      )}
     </div>
+  );
+}
+
+/** How many finished items are in view before asking for the rest. */
+const NEWEST = 5;
+
+function day(iso: string) {
+  const at = new Date(iso);
+  const ago = (days: number) => { const d = new Date(); d.setDate(d.getDate() - days); return d.toDateString(); };
+  if (at.toDateString() === ago(0)) return "Today";
+  if (at.toDateString() === ago(1)) return "Yesterday";
+  return at.toLocaleDateString(undefined, { dateStyle: "medium" });
+}
+
+/** Finished work, newest first. Nothing here waits for an answer: a comment is for when something is wrong. */
+export function DonePile({ items }: { items: RoadmapItem[] }) {
+  const { ask, go } = useUi();
+  const [all, setAll] = useState(false);
+  const done = items.filter((i) => i.kind === "build" && i.builtAt).sort((a, b) => b.builtAt!.localeCompare(a.builtAt!));
+  if (!done.length) return null;
+  const showAll = () => {
+    setAll(true);
+    // The button goes away, so the keyboard carries on at the first one it revealed.
+    requestAnimationFrame(() => document.getElementById(`done-${done[NEWEST].id}`)?.focus());
+  };
+  return (
+    <section aria-label="Done" className="mb-7">
+      <h2 className="mb-2 font-semibold">Done ({done.length})</h2>
+      <ul className="border border-line bg-white">
+        {(all ? done : done.slice(0, NEWEST)).map((i) => (
+          <li key={i.id} className="flex items-start gap-3 border-t border-line px-3 py-2 first:border-t-0">
+            <div className="min-w-0 flex-1">
+              <button type="button" id={`done-${i.id}`} onClick={() => go("roadmap", i.id)} className="text-left font-semibold hover:underline">{i.title}</button>
+              {i.builtWhy && <p>{i.builtWhy}</p>}
+            </div>
+            <span className="shrink-0 text-muted">{day(i.builtAt!)}</span>
+            <Button small aria-label={`Comment on ${i.title}`} onClick={() => ask({ id: i.id, label: `Plan / ${i.title}`, focus: null })}>Comment</Button>
+          </li>
+        ))}
+      </ul>
+      {!all && done.length > NEWEST && <Button className="mt-2" onClick={showAll}>Show all {done.length}</Button>}
+    </section>
   );
 }

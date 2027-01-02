@@ -71,7 +71,6 @@ pub fn run() {
             commands::unpin,
             commands::set_built,
             commands::check_done,
-            commands::seen_done,
             commands::plan_roadmap_item,
             commands::edit_prompt,
             commands::mark_copied,

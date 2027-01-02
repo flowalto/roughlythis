@@ -91,6 +91,7 @@ function Conversation({ product, target }: { product: string; target: Target }) 
 function ChangeNote({ product, change }: { product: string; change: Change }) {
   const { act } = useAction(product);
   const known = useData<Knowledge>(product, "get_knowledge").data;
+  if (change.type === "reopened") return <p className="mt-2 rounded-md bg-brand-soft px-3 py-2 text-[13px] text-link">Put back on the list.</p>;
   if (change.type === "frames") return <p className="mt-2 rounded-md bg-brand-soft px-3 py-2 text-[13px] text-link">Redrew {change.keys.length === 1 ? "one frame" : `${change.keys.length} frames`}.</p>;
 
   let undo: (() => unknown) | undefined;

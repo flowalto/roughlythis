@@ -3,7 +3,7 @@ import { Fragment, type ReactNode, useState } from "react";
 import type { Board, Idea, RoadmapItem } from "../api";
 import { useAction, useData, useReview, useUi } from "../state";
 import { Button, Page } from "../ui";
-import { DoneNote, useLookAgain } from "./Done";
+import { DoneNote, DonePile, useLookAgain } from "./Done";
 import { Merging, SameWork } from "./Merge";
 import { When } from "./Plan";
 import { ReviewStatus, SIZES, Why } from "./Review";
@@ -83,6 +83,7 @@ export function Ideas({ product }: { product: string }) {
       )}
       {yours.length > 0 && <Table product={product} board={board} title="Yours" hint="drag what you care about most to the top" ideas={yours} put={care} columns={[TAKE, SIZE, RANK]} />}
       {pms.length > 0 && <Table product={product} board={board} title="The PM's" ideas={pms} columns={[TAKE, SIZE, RANK]} />}
+      <DonePile items={items} />
       {aside.length > 0 && (
         <details className="mt-8">
           <summary className="cursor-pointer text-muted">Set aside ({aside.length})</summary>

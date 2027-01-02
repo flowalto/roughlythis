@@ -67,8 +67,8 @@ export type FrameElement =
 export type Frame = { key: string; name: string; kind: "existing" | "proposed"; goal: string; menu: string[]; active: string | null; elements: FrameElement[]; assumptions: string[] };
 export type RoadmapItem = {
   id: string; kind: "build" | "founder"; ideaId: string | null; title: string; note: string; size: Size; milestone: number | null; pinned: boolean; builtAt: string | null;
-  /** Set when the PM took it off the list. `builtSeen` is false until the founder has been told. */
-  builtWhy: string; builtCommit: string | null; builtSeen: boolean;
+  /** The PM's sentence on what is there now. Empty unless the PM took it off the list. */
+  builtWhy: string;
   story: string; builds: string[]; workedIf: string; stopIf: string; files: string[]; risk: string;
   planStatus: "none" | "drafting" | "ready" | "failed"; needsReview: string | null; error: string | null; revision: number;
   frames: Frame[]; handoff: { id: string; prompt: string; copiedAt: string | null; stale: boolean } | null;
@@ -79,7 +79,8 @@ export type Change =
   | { type: "correction"; correctionId: string; field: string; value: string; observed: string }
   // From before the PM judged ideas together. Still in old conversations.
   | { type: "problem"; before: string; value: string }
-  | { type: "frames"; keys: string[] };
+  | { type: "frames"; keys: string[] }
+  | { type: "reopened" };
 export type Message = { id: string; targetId: string; targetLabel: string; role: "user" | "pm"; content: string; change: Change[] | null; createdAt: string };
 /** `focus` is the one part of the record being asked about. */
 export type Focus = { kind: "frame"; key: string };

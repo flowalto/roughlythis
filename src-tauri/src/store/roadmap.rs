@@ -32,8 +32,6 @@ pub struct RoadmapItem {
     /// Why the PM says it is built, and the commit that finished it.
     pub built_why: String,
     pub built_commit: Option<String>,
-    /// False while the founder has not seen that the PM took it off the list.
-    pub built_seen: bool,
     pub not_built_at: Option<String>,
     pub story: String,
     pub builds: Value,
@@ -102,7 +100,6 @@ fn load(db: &Connection, clause: &str, args: impl rusqlite::Params) -> Result<Ve
             built_at: r.get("built_at")?,
             built_why: r.get("built_why")?,
             built_commit: r.get("built_commit")?,
-            built_seen: r.get("built_seen")?,
             not_built_at: r.get("not_built_at")?,
             story: r.get("story")?,
             builds: json_col(r, "builds")?,
@@ -334,7 +331,7 @@ impl Store {
         let mut db = self.product_db(product_id)?;
         let tx = db.transaction()?;
         tx.execute(
-            "UPDATE roadmap_items SET built_at=CASE WHEN ?2 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END, built_why='', built_commit=NULL, built_seen=1,
+            "UPDATE roadmap_items SET built_at=CASE WHEN ?2 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END, built_why='', built_commit=NULL,
                     not_built_at=CASE WHEN ?2 THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ','now') END WHERE id=?1",
             params![id, built],
         )?;

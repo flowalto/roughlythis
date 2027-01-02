@@ -91,6 +91,8 @@ struct ChatAnswer {
     frames: Vec<Frame>,
     #[serde(default)]
     prompt: Option<String>,
+    #[serde(default)]
+    not_finished: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -581,6 +583,8 @@ impl Pm<'_> {
         let mut properties = json!({"reply": {"type": "string", "description": "Markdown. Two or three sentences unless they ask for more. Say what you changed, if anything."}});
         let mut files = vec!["personality"];
         let mut anchor = 0;
+        // When the selected plan item was finished, if it is. Only then can it be put back.
+        let mut built = None;
         let fields = correctable_fields(&target.id);
         let ask = match target.id.split('_').next() {
             Some("ide") => {
@@ -597,7 +601,13 @@ impl Pm<'_> {
                 properties["frames"] = list(frames::schema());
                 properties["prompt"] = json!({"type": ["string", "null"], "description": "The full handoff prompt, updated to match, if the frames changed"});
                 files.extend(["roadmap", "handoff", "ux"]);
-                "Answer the founder. If they want the flow changed, return only the frames that must change, starting with the selected one, and update the handoff prompt to match. Otherwise return no frames and a null prompt."
+                built = item.built_at;
+                if built.is_some() {
+                    properties["notFinished"] = json!({"type": "boolean", "description": "true only if they say this item is unfinished, missing something it was meant to have, or not working. false for a question, praise or something new they would like on top"});
+                    "This item is marked as finished. Answer the founder without citing commits. If they say it is unfinished or wrong, take their word for it: set `notFinished` to true, which puts it back on the list, and say that you put it back and what is missing. If they ask something, like it or want something new on top, leave it finished with `notFinished` false. If they want the flow changed, return only the frames that must change, starting with the selected one, and update the handoff prompt to match. Otherwise return no frames and a null prompt."
+                } else {
+                    "Answer the founder. If they want the flow changed, return only the frames that must change, starting with the selected one, and update the handoff prompt to match. Otherwise return no frames and a null prompt."
+                }
             }
             Some("fea" | "scr" | "jou") => {
                 let record = known
@@ -636,8 +646,15 @@ impl Pm<'_> {
             self.store.revise_frames(product, &target.id, anchor, &answer.frames, answer.prompt.as_deref(), message)?;
             changes.push(json!({"type": "frames", "keys": answer.frames.iter().map(|f| &f.key).collect::<Vec<_>>()}));
         }
+        // Last, so that an edit that fails leaves it finished. And not if the founder put it
+        // back, or it was finished again, while the PM was thinking.
+        let reopen = answer.not_finished && built.is_some() && self.store.roadmap_item(product, &target.id)?.built_at == built;
+        if reopen {
+            self.store.set_built(product, &target.id, false)?;
+            changes.push(json!({"type": "reopened"}));
+        }
         let change = (!changes.is_empty()).then_some(Value::Array(changes));
         self.store.add_message(product, here, "pm", &answer.reply, change.as_ref())?;
-        Ok(answer.reassess)
+        Ok(answer.reassess || reopen)
     }
 }

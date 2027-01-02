@@ -102,7 +102,7 @@ impl Store {
                 )?;
             }
             tx.execute(
-                "UPDATE roadmap_items SET built_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), built_why=?2, built_commit=?3, built_seen=0, not_built_at=NULL
+                "UPDATE roadmap_items SET built_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), built_why=?2, built_commit=?3, not_built_at=NULL
                  WHERE idea_id=?1 AND built_at IS NULL",
                 params![idea.id, claim.why, newest.id],
             )?;
@@ -117,11 +117,5 @@ impl Store {
         }
         tx.commit()?;
         Ok(taken.into_iter().map(|i| i.title.clone()).collect())
-    }
-
-    /// The founder has seen what the PM took off the list.
-    pub fn seen_done(&self, product_id: &str) -> Result<()> {
-        self.product_db(product_id)?.execute("UPDATE roadmap_items SET built_seen=1 WHERE built_seen=0", [])?;
-        Ok(())
     }
 }

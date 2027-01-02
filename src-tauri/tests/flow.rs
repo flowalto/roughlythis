@@ -676,3 +676,88 @@ async fn undo_steps_back_one_correction() {
     assert_eq!(audience(), "Beginners");
     assert!(b.store.correct(&product, &id, "behaviour", "Anything", "").is_err());
 }
+
+#[tokio::test]
+async fn a_comment_puts_finished_work_back() {
+    let b = Bench::new();
+    let product = b.store.create_product("Roughly This", "").unwrap().id;
+    let other = b.store.create_product("Roughly This again", "").unwrap().id;
+    let hub = b.data.with_file_name("hub").join("sample/app.git");
+    std::fs::create_dir_all(&hub).unwrap();
+    git(&hub, &["init", "-q", "--bare"]);
+    git(&hub, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    git(&b.repo, &["push", "-q", &hub.to_string_lossy(), "HEAD:refs/heads/main"]);
+    let head = Command::new("git").arg("-C").arg(&b.repo).args(["rev-parse", "HEAD"]).output().unwrap().stdout;
+    let head = String::from_utf8(head).unwrap().trim().to_string();
+    b.store.add_source(&product, "git", &b.repo.to_string_lossy(), Some("sample/app")).unwrap();
+
+    let idea = b.store.add_idea(&product, "Send several").unwrap();
+    let finished = json!({"ideas": [{"id": idea, "parts": [{"asked": "Send them", "done": true, "commits": [head]}], "why": "Plan can send several."}]});
+    let again = finished.clone();
+    b.agent.then(|_| finished);
+    assert_eq!(b.pm().check_done(&product).await.unwrap(), ["Send several"]);
+    let item = || b.store.roadmap(&product).unwrap().remove(0);
+    let id = item().id;
+    let target = Target { id: id.clone(), label: "Plan / Send several".into(), focus: None };
+    let offered = |job: &Job| job.schema["properties"].get("notFinished").is_some();
+    let last = || b.store.messages(&product, &id).unwrap().pop().unwrap();
+    let was = item().built_at;
+    assert!(was.is_some());
+
+    // A question leaves it finished.
+    b.agent.then(move |job| {
+        assert!(offered(job));
+        json!({"reply": "It is on Plan.", "reassess": false, "frames": [], "prompt": null, "notFinished": false})
+    });
+    assert!(!b.pm().chat(&product, &target, "Where do I find it?").await.unwrap());
+    assert_eq!((item().built_at, last().change), (was.clone(), None));
+
+    // So do an answer that never comes and one whose drawing is refused. What was said is kept.
+    b.agent.then(|_| json!({"notFinished": true}));
+    assert!(b.pm().chat(&product, &target, "It loses my order.").await.is_err());
+    b.agent.then(|_| {
+        json!({"reply": "Put back.", "reassess": false, "prompt": null, "notFinished": true, "frames": [{"key": "plan", "name": "Plan", "kind": "proposed", "goal": "g",
+            "menu": [], "active": null, "assumptions": [], "elements": [{"kind": "button", "label": "Send", "primary": true, "target": "nowhere"}]}]})
+    });
+    assert!(b.pm().chat(&product, &target, "It still loses my order.").await.is_err());
+    assert_eq!((item().built_at, last().role.as_str(), last().content.as_str()), (was, "user", "It still loses my order."));
+
+    // Another product cannot reach it: an unscripted model call would panic.
+    assert!(b.pm().chat(&other, &target, "It is not done.").await.is_err());
+    assert!(item().built_at.is_some());
+
+    // Saying it is unfinished puts it back and asks for a review.
+    let unfinished = json!({"reply": "You are right. I put it back.", "reassess": false, "frames": [], "prompt": null, "notFinished": true});
+    let same = unfinished.clone();
+    b.agent.then(|_| unfinished);
+    assert!(b.pm().chat(&product, &target, "It does not keep my order.").await.unwrap());
+    assert_eq!((item().built_at, last().change), (None, Some(json!([{"type": "reopened"}]))));
+    assert!(!b.store.ideas(&product).unwrap()[0].built);
+
+    // The same answer about something that is not finished is refused.
+    let refused = item().not_built_at;
+    b.agent.then(move |job| {
+        assert!(!offered(job));
+        same
+    });
+    assert!(b.pm().chat(&product, &target, "It does not keep my order.").await.is_err());
+    assert_eq!((item().built_at, item().not_built_at, last().role.as_str()), (None, refused.clone(), "user"));
+
+    // And if it stopped being finished while the PM was thinking, there is nothing to put back.
+    let file = b.data.join("products").join(&product).join("product.db");
+    let open = move || rusqlite::Connection::open(&file).unwrap();
+    let db = open();
+    db.execute("UPDATE roadmap_items SET built_at='2027-01-01T00:00:00.000Z'", []).unwrap();
+    b.agent.then(move |_| {
+        open().execute("UPDATE roadmap_items SET built_at=NULL", []).unwrap();
+        json!({"reply": "Put back.", "reassess": false, "frames": [], "prompt": null, "notFinished": true})
+    });
+    assert!(!b.pm().chat(&product, &target, "It is not done.").await.unwrap());
+    assert_eq!((item().not_built_at, last().change), (refused, None));
+
+    // The same commits, read again as if for the first time, do not finish it.
+    db.execute("UPDATE sources SET checked_commit=NULL", []).unwrap();
+    b.agent.then(|_| again);
+    assert!(b.pm().check_done(&product).await.unwrap().is_empty());
+    assert_eq!((item().built_at, b.agent.pending()), (None, 0));
+}

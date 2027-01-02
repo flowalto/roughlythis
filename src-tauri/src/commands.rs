@@ -277,11 +277,6 @@ pub async fn check_done(app: S<'_>, product: String, progress: Channel<String>) 
 }
 
 #[tauri::command]
-pub fn seen_done(app: S, product: String) -> Result<()> {
-    app.store.seen_done(&product)
-}
-
-#[tauri::command]
 pub fn set_built(app: S, product: String, id: String, built: bool) -> Result<()> {
     app.store.set_built(&product, &id, built)
 }

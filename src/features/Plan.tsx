@@ -173,6 +173,7 @@ function Card({ product, item: i, sent, fixed }: { product: string; item: Roadma
     <button type="button" onClick={() => go("roadmap", i.id)} className={`block w-full overflow-hidden rounded-md border border-line bg-white p-2.5 text-left hover:border-ink ${i.builtAt ? "opacity-55" : ""}`}>
       <span className="block font-semibold">{i.title}</span>
       <span className="block text-xs text-muted">{about}</span>
+      {i.builtWhy && <span className="mt-1 block text-[13px]">{i.builtWhy}</span>}
       {sent && !i.builtAt && <span className="mt-1 block text-xs font-medium">{progress(sent)}</span>}
       {i.needsReview && !i.builtAt && <span className="mt-1 block text-xs font-medium text-warn">Something changed. Still right?</span>}
       {frame && !i.builtAt && <span aria-hidden="true" className="mt-1.5 block h-24 overflow-hidden rounded border border-line"><FrameView frame={frame} scale={0.36} /></span>}
@@ -215,7 +216,7 @@ function Item({ product, item, board, idea }: { product: string; item: RoadmapIt
         {item.pinned && !item.builtAt && <button type="button" className="text-[13px] underline" onClick={() => act("unpin", { id: item.id })}>Let the PM decide when</button>}
       </div>
       <div className="space-y-2">
-        {item.builtWhy && <Notice tone="brand"><p>I took this off the list. {item.builtWhy} <span className="text-muted">({item.builtCommit?.slice(0, 7)})</span></p></Notice>}
+        {item.builtWhy && <p>{item.builtWhy}</p>}
         <JobStatus job={job} label="Drawing it up" />
         {item.error && !job.error && !job.running && <Notice tone="error">{item.error}</Notice>}
         {item.needsReview && !item.builtAt && (
