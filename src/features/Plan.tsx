@@ -196,6 +196,10 @@ function Item({ product, item, board, idea }: { product: string; item: RoadmapIt
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
   useEffect(() => aim(target()), [aim, item.id, item.title]);
+  // Whatever opened this page is gone, and the keyboard with it.
+  useEffect(() => {
+    if (document.activeElement === document.body) document.getElementById("to-plan")?.focus();
+  }, []);
 
   return (
     <Page
@@ -203,7 +207,7 @@ function Item({ product, item, board, idea }: { product: string; item: RoadmapIt
       wide
       actions={
         <>
-          <Button onClick={() => go("roadmap", null)}><ArrowLeft size={14} /> Plan</Button>
+          <Button id="to-plan" onClick={() => go("roadmap", null)}><ArrowLeft size={14} /> Plan</Button>
           {!item.builtAt && <Button disabled={job.running} onClick={() => job.run("plan_roadmap_item", { id: item.id })}>{drawn ? "Redraft" : "Draft it"}</Button>}
           <Button onClick={() => act("set_built", { id: item.id, built: !item.builtAt })}>{item.builtAt ? "Not built after all" : "It's built"}</Button>
         </>

@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "title": "Roughly This", "width": 1360, "height": 860, "minWidth": 960, "minHeight": 600 }
+      { "title": "Roughly This", "width": 1360, "height": 860, "minWidth": 960, "minHeight": 600, "dragDropEnabled": false }
     ],
     "security": {
       "csp": {

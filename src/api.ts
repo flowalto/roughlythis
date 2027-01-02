@@ -45,7 +45,8 @@ export type Size = "" | "quick" | "evening" | "weekend";
 /** `rank` is the PM's order of worth. The list arrives in the founder's own order. */
 export type Idea = {
   id: string; original: string; origin: "founder" | "pm"; liked: boolean; title: string; take: string; reasons: Reason[]; against: string; size: Size; rank: number | null;
-  open: boolean; judgedAt: string | null; itemId: string | null; milestone: number | null; pinned: boolean; built: boolean;
+  /** `updatedAt` is when it was written or the founder last spoke about it or its plan. */
+  open: boolean; judgedAt: string | null; updatedAt: string; itemId: string | null; milestone: number | null; pinned: boolean; built: boolean;
   /** `mergedInto` is the idea it is part of now, `sameAs` one the PM thinks is the same work, `merged` all that is part of it. */
   mergedInto: string | null; sameAs: string | null; merged: { id: string; title: string; original: string; origin: "founder" | "pm" }[];
 };

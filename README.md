@@ -46,7 +46,7 @@ Roughly This is its own example.
 1. Create a product named Roughly This.
 2. Add your checkout of this repository as its folder and start the scan.
 3. Open Ideas. The PM starts on its first plan by itself. Add "Let me paste a screenshot as an idea" while it works, and it looks again when it is done.
-4. **Up next** lists what is in the plan, in rough order. Drag an idea there to change when it happens, or send it back to the table it came from. If the PM thinks two ideas are the same work, **Merge** makes them one and **Split out** undoes it. Choose any idea to see why the PM ranked it where it did. Drag yours into the order you care about, choose **I like it** on one of the PM's, or **Set aside** what you don't want.
+4. **Up next** lists what is in the plan, under the milestones it is for. Drag an idea to change when it happens, or choose its **X** to take it out of the plan and back to the table it came from. **Updated** is when an idea was added or you last said something about it. If the PM thinks two ideas are the same work, **Merge** makes them one and **Split out** undoes it. Choose any idea to see why the PM ranked it where it did. Drag yours into the order you care about, choose **I like it** on one of the PM's, or **Set aside** what you don't want.
 5. In Plan, drag an item to another milestone. It stays where you put it, and the PM plans around it.
 6. Open an item to get its storyboard. Enlarge a frame, choose **Change this** and say what is wrong, then **Send to Claude Code**. To hand over several at once, or copy them as one prompt, choose **Send several** in Plan.
 7. In Product > User Interface, select the Ideas screen and tell the PM what it got wrong. Restart the app: the correction is still there.

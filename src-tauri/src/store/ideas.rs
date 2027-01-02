@@ -21,6 +21,9 @@ pub struct Idea {
     /// False once the founder, or the PM withdrawing its own idea, set it aside.
     pub open: bool,
     pub judged_at: Option<String>,
+    /// When it was written, or the founder last said something about it or its plan. What
+    /// is merged into it counts. What the PM does, and where it is moved to, does not.
+    pub updated_at: String,
     pub item_id: Option<String>,
     pub milestone: Option<i64>,
     pub pinned: bool,
@@ -71,6 +74,7 @@ pub(super) fn load(db: &Connection, clause: &str, args: impl rusqlite::Params) -
             rank: r.get("rank")?,
             open: r.get::<_, String>("status")? == "inbox",
             judged_at: r.get("investigated_at")?,
+            updated_at: String::new(),
             item_id: r.get("item_id")?,
             milestone: r.get("milestone")?,
             pinned: r.get("pinned")?,
@@ -87,6 +91,15 @@ pub(super) fn load(db: &Connection, clause: &str, args: impl rusqlite::Params) -
              SELECT id,title,original,origin FROM ideas WHERE id IN part ORDER BY position",
             [&idea.id],
             |r| Ok(Merged { id: r.get(0)?, title: r.get(1)?, original: r.get(2)?, origin: r.get(3)? }),
+        )?;
+        idea.updated_at = db.query_row(
+            "WITH RECURSIVE part(id) AS (SELECT ?1 UNION SELECT i.id FROM ideas i JOIN part p ON i.merged_into=p.id)
+             SELECT MAX(at) FROM (
+               SELECT created_at AS at FROM ideas WHERE id IN part
+               UNION ALL SELECT created_at FROM messages WHERE role='user'
+                 AND (target_id IN part OR target_id IN (SELECT id FROM roadmap_items WHERE idea_id IN part)))",
+            [&idea.id],
+            |r| r.get(0),
         )?;
     }
     Ok(found)
